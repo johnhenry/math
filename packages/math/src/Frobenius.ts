@@ -10,7 +10,7 @@ import { Rational } from "./Rational.ts";
  *   entry = an edge); its strongly connected components, put in
  *   source-to-sink topological order, give a relabelling `P` for which
  *   `Pᵀ·A·P` is block upper triangular with an irreducible diagonal block per
- *   component. This is what mallory's matrix panel shows (`MAL-LIN-10`).
+ *   component. This is what graphculator's matrix panel shows (`MAL-LIN-10`).
  * - {@link rationalCanonicalForm}: the *similarity* normal form (Frobenius
  *   normal form in the algebraic sense): `A ~ diag(C(f₁), …, C(f_k))`,
  *   companion blocks of the invariant factors `f₁ | f₂ | … | f_k`, computed

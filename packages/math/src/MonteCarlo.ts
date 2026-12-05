@@ -7,7 +7,7 @@ import { Symbolic } from "./Symbolic.ts";
  * the central limit theorem demo, random walks and the bootstrap.
  *
  * Every function takes an explicit {@link Rng} (see `Random.ts`), so the same
- * seed always reproduces the same run. They mirror mallory's Monte Carlo panel
+ * seed always reproduces the same run. They mirror graphculator's Monte Carlo panel
  * (`lib/monte-carlo.ts`) and keep its result shapes.
  */
 
