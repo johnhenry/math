@@ -241,5 +241,5 @@ skipped, progress }`; points where the field is non-finite are dropped and count
 `npm test -w @johnhenry/math-sample`. Golden values from NumPy, SciPy
 (`brentq`) and SymPy (pole locations) are committed in `test/fixtures/goldens.json`;
 regenerate with `scripts/generate-goldens.py` (the tests never call Python).
-Behaviour was designed against [mallory](https://github.com/johnhenry/mallory)'s
+Behaviour was designed against [graphculator](https://github.com/johnhenry/graphculator)'s
 samplers (MIT, same author); the code here is a rewrite.

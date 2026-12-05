@@ -12,7 +12,7 @@
  * value that's deep-equal to what was already cached, so unaffected
  * downstream consumers don't re-render.
  *
- * Promoted here from johnhenry/mallory (originally `src/lib/cell-
+ * Promoted here from johnhenry/graphculator (originally `src/lib/cell-
  * graph.ts`, powering every panel there via `useCell`/`useSyncExternalStore`)
  * once johnhenry/math-grapher became a second consumer of a frozen
  * vendored copy — two consumers is this monorepo's own extract-to-a-package
