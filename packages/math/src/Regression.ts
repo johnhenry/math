@@ -13,7 +13,7 @@ import { MatrixMath } from "./MatrixMath.ts";
  *   tolerances (iteration counts differ).
  * - {@link Regression.curveFit} fits `y ≈ model(x, params)` and returns the
  *   parameter covariance exactly as `curve_fit` defines it.
- * - {@link Regression.huberLinear} is the robust line fit mallory's regression
+ * - {@link Regression.huberLinear} is the robust line fit graphculator's regression
  *   panel offers (Huber loss), solved to convergence instead of by SGD.
  */
 
