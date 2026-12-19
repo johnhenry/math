@@ -1,5 +1,12 @@
 # @johnhenry/math-sample
 
+## 0.1.1
+
+### Patch Changes
+
+- 111bdd7: Ship the MIT `LICENSE` file in the npm tarball. `package.json` already declared `license: MIT`, but the package directory had no license file, so `npm pack` published none.
+- 344e6e4: `require("@johnhenry/math-sample")` and `require("@johnhenry/math-sample/expr")` work from CommonJS: the `exports` entries had only `types` and `import` conditions, so Node threw `ERR_PACKAGE_PATH_NOT_EXPORTED`; each now has a `default` condition pointing at the same file. Added a `test:build` script that requires the built package by name, and a test that fails if an `exports` entry lacks `import` or `default`.
+
 ## 0.1.0
 
 ### Minor Changes

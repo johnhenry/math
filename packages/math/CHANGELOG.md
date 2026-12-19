@@ -1,5 +1,13 @@
 # @johnhenry/math
 
+## 0.3.1
+
+### Patch Changes
+
+- d135aac: Fix `permutations`, `combinations` and `combinationsWithReplacement` for an invalid `r`. A non-integer `r` (`1.5`, `NaN`, `Infinity`) used to loop forever or yield garbage, and `combinationsWithReplacement` threw "Invalid array length". Now every invalid `r` (anything but a non-negative integer number up to `2**32 - 1`, the longest array) yields nothing, so a huge `r` no longer throws; `permutations` still treats `undefined`/`null` as full length. Also marks the four generators and their `Combinatorics` statics `@deprecated`: they will move to `@johnhenry/combinatorics`. Refs #131.
+- 111bdd7: Ship the MIT `LICENSE` file in the npm tarball. `package.json` already declared `license: MIT`, but the package directory had no license file, so `npm pack` published none.
+- 344e6e4: `require("@johnhenry/math")` works from CommonJS: the `exports` entry had only `types` and `import` conditions, so Node threw `ERR_PACKAGE_PATH_NOT_EXPORTED` even though `require(esm)` is supported; it now has a `default` condition pointing at the same file, so `require()` and `import()` return the same module instance. The `test:build` smoke test loads the package by name through `require()`, and a test fails if an `exports` entry lacks `import` or `default`.
+
 ## 0.3.0
 
 ### Minor Changes
