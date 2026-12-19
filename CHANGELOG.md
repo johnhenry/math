@@ -31,6 +31,7 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ### Changed
 
+- `@johnhenry/combinatorics` README: bounded first example, a "Migrating from `Combinatorics.*`" section with a table of behaviour differences from `@johnhenry/math` 0.3.0, Node floor 26, License and Related packages sections (#166).
 - Publishing migrated from `scripts/publish-workspaces.mjs` (a `readdir`-over-`packages/` script
   with a per-package `npm view` idempotency guard) to
   [Changesets](https://github.com/changesets/changesets), matching the `math-plus` model — see

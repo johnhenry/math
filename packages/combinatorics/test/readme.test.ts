@@ -26,7 +26,10 @@ test("every name a README import list asks for is exported by that entry point",
   for (const [, list, spec] of blocks) {
     const key = spec === NAME ? "." : `.${(spec as string).slice(NAME.length)}`;
     const mod = (await import(srcFor(key).href)) as Record<string, unknown>;
-    for (const name of (list as string).split(",").map((n) => n.trim()).filter(Boolean)) {
+    for (const name of (list as string)
+      .split(",")
+      .map((n) => n.trim())
+      .filter(Boolean)) {
       assert.strictEqual(typeof mod[name], "function", `${spec} does not export ${name}`);
     }
   }
@@ -50,7 +53,8 @@ test("every function named in the API table is exported from the index", async (
     for (const m of (row.split("|")[1] as string).matchAll(/`(\w+)(?:\(|`)/g)) names.add(m[1] as string);
   }
   assert.ok(names.size >= 10);
-  for (const name of names) assert.strictEqual(typeof mod[name], "function", `README API table names ${name}, not exported`);
+  for (const name of names)
+    assert.strictEqual(typeof mod[name], "function", `README API table names ${name}, not exported`);
 });
 
 test("the README states the Node floor from engines and the license from package.json", () => {
