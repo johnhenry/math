@@ -8,6 +8,18 @@ export const HALT: unique symbol = Symbol("HALT");
 export type Halt = typeof HALT;
 
 /**
+ * "Emit these, then stop." A step sets `buffer[HALT_AFTER] = true` on the
+ * buffer it returns to say: keep everything in the buffer (including this
+ * step's own emissions), then stop consuming the source. The drivers
+ * (reduceSync, reduceAsync, transducePush) drain the buffer, clear the mark
+ * and close the source. Returning {@link HALT} keeps its older meaning:
+ * stop and discard what this step emitted. A step *function* carrying the
+ * mark (set by `take(0)`, forwarded by the steps wrapped around it) means
+ * "done before the first item": the source is never pulled.
+ */
+export const HALT_AFTER: unique symbol = Symbol("HALT_AFTER");
+
+/**
  * @deprecated Misspelled legacy alias of {@link HALT} (pre-2.1 name).
  * Kept for backwards compatibility; prefer HALT.
  */
@@ -28,6 +40,8 @@ export { HALT as HAULT };
 export interface ReducerStep<in In> {
   (buffer: unknown[], item: In, iterator?: Iterable<In> | AsyncIterable<In>): unknown[] | Halt;
   complete?: (buffer: unknown[]) => unknown[];
+  /** Set on the step itself: the pipeline is done before the first item (`take(0)`). */
+  [HALT_AFTER]?: true;
   /**
    * What this step (and the steps after it) keep between calls: a half-full
    * `group`, `partitionBy`'s open run, `accumulate`'s running value,
@@ -42,6 +56,9 @@ export interface ReducerStep<in In> {
    */
   drop?: (predicate: (held: unknown) => boolean) => number;
 }
+
+/** A pending-emission buffer, possibly carrying the {@link HALT_AFTER} mark. */
+type MarkedBuffer = unknown[] & { [HALT_AFTER]?: true };
 
 /**
  * A transducer: transforms a step that consumes `Out` items into a step
@@ -96,6 +113,10 @@ export const pause = <T = undefined>(milliseconds: number, value?: T): Promise<T
  *   the source; emissions buffered during the halting step itself are
  *   discarded (as in v2.0, where the halting step's accumulator chain was
  *   dropped), then `.complete` still flushes.
+ * - HALT_AFTER: a step that sets `buffer[HALT_AFTER] = true` on the buffer
+ *   it returns gets everything in that buffer emitted, then the source is
+ *   closed without another pull (`take(n)` uses it on its nth item). A step
+ *   function carrying the mark means the source is never pulled.
  * @kind function
  * @name reduceSync
  * @param iterator source iterable
@@ -110,14 +131,24 @@ export const reduceSync = function* <In, Out = unknown>(
   init: unknown[] = [],
   ignore_halt = false,
 ): Generator<Out> {
+  if (!ignore_halt && step[HALT_AFTER]) {
+    // Done before the first item (take(0)): close the source without pulling it.
+    iterator[Symbol.iterator]().return?.();
+    iterator = [];
+  }
   for (const item of iterator) {
     const next = step(init, item, iterator);
     if (!ignore_halt && next === HALT) {
       init.length = 0;
+      delete (init as MarkedBuffer)[HALT_AFTER];
       break;
     }
     if (next === HALT) continue; // ignore_halt: keep the buffer, carry on
     init = next as unknown[];
+    // HALT_AFTER: drain what is buffered, then stop (the break closes the source).
+    const marked = !!(init as MarkedBuffer)[HALT_AFTER];
+    if (marked) delete (init as MarkedBuffer)[HALT_AFTER];
+    const stop = marked && !ignore_halt;
     // Index drain (linear). The common case (one emission) skips the try/finally;
     // otherwise `finally` trims exactly the consumed prefix, so an early
     // return()/throw() leaves the same leftovers a shift() loop would.
@@ -134,9 +165,11 @@ export const reduceSync = function* <In, Out = unknown>(
         else init.splice(0, i);
       }
     }
+    if (stop) break;
   }
   if (step.complete) {
     init = step.complete(init);
+    delete (init as MarkedBuffer)[HALT_AFTER];
     // Index drain, as above.
     let i = 0;
     try {
@@ -167,14 +200,28 @@ export const reduceAsync = async function* <In, Out = unknown>(
   init: unknown[] = [],
   ignore_halt = false,
 ): AsyncGenerator<Out> {
+  if (!ignore_halt && step[HALT_AFTER]) {
+    // Done before the first item (take(0)): close the source without pulling it.
+    const it =
+      Symbol.asyncIterator in Object(iterator)
+        ? (iterator as AsyncIterable<In>)[Symbol.asyncIterator]()
+        : (iterator as Iterable<In>)[Symbol.iterator]();
+    await it.return?.();
+    iterator = [];
+  }
   for await (const item of iterator) {
     const next = step(init, item, iterator);
     if (!ignore_halt && next === HALT) {
       init.length = 0;
+      delete (init as MarkedBuffer)[HALT_AFTER];
       break;
     }
     if (next === HALT) continue; // ignore_halt: keep the buffer, carry on
     init = next as unknown[];
+    // HALT_AFTER: drain what is buffered, then stop (the break closes the source).
+    const marked = !!(init as MarkedBuffer)[HALT_AFTER];
+    if (marked) delete (init as MarkedBuffer)[HALT_AFTER];
+    const stop = marked && !ignore_halt;
     // Index drain (linear). The common case (one emission) skips the try/finally;
     // otherwise `finally` trims exactly the consumed prefix, so an early
     // return()/throw() leaves the same leftovers a shift() loop would.
@@ -191,9 +238,11 @@ export const reduceAsync = async function* <In, Out = unknown>(
         else init.splice(0, i);
       }
     }
+    if (stop) break;
   }
   if (step.complete) {
     init = step.complete(init);
+    delete (init as MarkedBuffer)[HALT_AFTER];
     // Index drain, as above.
     let i = 0;
     try {

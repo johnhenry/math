@@ -383,7 +383,7 @@ Take item off of Asynchronous Channel
 
 ### function take
 
-Create a transducer that halts after a given number of values
+Create a transducer that passes on the first `limit` values and then stops: it halts right after emitting its last item (the source is not pulled again; `take(0)` pulls nothing). Throws a `RangeError` unless `limit` is an integer >= 0 (or Infinity).
 
 | Parameter | Type   | Description                 |
 | :-------- | :----- | :-------------------------- |
@@ -927,7 +927,7 @@ Reduce function for asynchronous iterators -- appends items to asynchronous iter
 
 ## function take
 
-Create a transducer that halts after a given number of values
+Create a transducer that passes on the first `limit` values and then stops: it halts right after emitting its last item (the source is not pulled again; `take(0)` pulls nothing). Throws a `RangeError` unless `limit` is an integer >= 0 (or Infinity).
 
 | Parameter | Type   | Description                 |
 | :-------- | :----- | :-------------------------- |

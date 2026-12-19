@@ -336,6 +336,7 @@ const exclusions: Record<string, string> = {
   CHANNEL_END: "sentinel symbol",
   HALT: "sentinel symbol (exercised through the transducer rows)",
   HAULT: "alias of HALT",
+  HALT_AFTER: "mark symbol (exercised through the take rows and halt-after.test.ts)",
   emptyAsync: "an empty iterator constant; takes no source",
   emptySync: "an empty iterator constant; takes no source",
   systemClock: "clock object; takes no source",

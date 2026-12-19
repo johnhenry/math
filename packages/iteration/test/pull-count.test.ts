@@ -133,14 +133,12 @@ for (const mode of ["sync", "async"] as const) {
       run: (s) => t(take(3))(s),
       read: "all",
       pulled: 3,
-      known: "#133: take(n) reads one item more than it keeps",
     },
     {
       name: `${suffix}(take(1))`,
       run: (s) => t(take(1))(s),
       read: "all",
       pulled: 1,
-      known: "#133: take(n) reads one item more than it keeps",
     },
     {
       name: `${suffix}(filter(x === 5), take(1))`,
@@ -151,7 +149,6 @@ for (const mode of ["sync", "async"] as const) {
         )(s),
       read: "all",
       pulled: 6,
-      known: "#133: never finishes on an infinite source after its last match (the source guard trips)",
     },
     { name: `${suffix}(map)`, run: (s) => t(map((x: number) => x))(s), read: 3, pulled: 3 },
     { name: `${suffix}(filter)`, run: (s) => t(filter(() => true))(s), read: 3, pulled: 3 },
@@ -192,22 +189,18 @@ describe("pull counts", () => {
 
 // --- items emitted by the step that halts, and when `halted` flips -----------------
 describe("transducer halting", () => {
-  test("the item a halting step would still emit is kept (interpose then take(2) of 'abc')", {
-    todo: "#133: items emitted in the halting step are discarded",
-  }, () => {
+  test("the item a halting step would still emit is kept (interpose then take(2) of 'abc')", () => {
     assert.deepEqual([...api.transduceSync!(interpose(","), take(2))("abc")], ["a", ","]);
   });
 
-  test("transducePush: halted is true as soon as take(n) has its n items", {
-    todo: "#133: halted only flips one push late",
-  }, () => {
+  test("transducePush: halted is true as soon as take(n) has its n items", () => {
     const pipe = lib.transducePush(take(2));
     pipe.step(1);
     pipe.step(2);
     assert.equal(pipe.halted, true);
   });
 
-  test("transducePush: halted becomes true on the push after the last item (current behaviour)", () => {
+  test("transducePush: halted stays true, and later pushes return nothing", () => {
     const pipe = lib.transducePush(take(2));
     pipe.step(1);
     pipe.step(2);

@@ -236,17 +236,16 @@ test("transducePush step returns what each value emitted", () => {
   assert.deepStrictEqual(pipe.step(4), [], "step after complete is ignored");
 });
 
-test("transducePush HALT sets halted and ignores later values", () => {
+test("transducePush halts right after take(n) emits its nth item and ignores later values", () => {
   const pipe = transducePush(
     map((x: number) => x + 1),
     take<number>(2),
   );
   assert.deepStrictEqual(pipe.step(1), [2]);
-  assert.deepStrictEqual(pipe.step(2), [3]);
-  assert.strictEqual(pipe.halted, false, "take(2) halts on the 3rd item, as in transduceSync");
-  assert.deepStrictEqual(pipe.step(3), [], "the halting step's emissions are discarded");
-  assert.strictEqual(pipe.halted, true);
-  assert.deepStrictEqual(pipe.step(4), [], "values after HALT are ignored");
+  assert.strictEqual(pipe.halted, false);
+  assert.deepStrictEqual(pipe.step(2), [3], "the push that emits the nth item still returns it");
+  assert.strictEqual(pipe.halted, true, "take(2) halts right after its 2nd item");
+  assert.deepStrictEqual(pipe.step(3), [], "values after the halt are ignored");
   assert.deepStrictEqual(pipe.complete(), []);
 });
 

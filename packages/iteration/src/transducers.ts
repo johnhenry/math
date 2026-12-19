@@ -6,7 +6,7 @@
  * @see transduceAsync
  */
 
-import { HALT, type ReducerStep, type Transducer } from "./iterator-tools.ts";
+import { HALT, HALT_AFTER, type ReducerStep, type Transducer } from "./iterator-tools.ts";
 
 /**
  * Give a stateless transducer's step the inner step's `.complete`, so the
@@ -19,12 +19,13 @@ import { HALT, type ReducerStep, type Transducer } from "./iterator-tools.ts";
  * @ignore
  */
 const forwardComplete = <In>(
-  next: Pick<ReducerStep<never>, "complete" | "held" | "drop">,
+  next: Pick<ReducerStep<never>, "complete" | "held" | "drop" | typeof HALT_AFTER>,
   step: ReducerStep<In>,
 ): ReducerStep<In> => {
   if (next.complete) step.complete = next.complete;
   if (next.held) step.held = next.held;
   if (next.drop) step.drop = next.drop;
+  if (next[HALT_AFTER]) step[HALT_AFTER] = true;
   return step;
 };
 
@@ -36,14 +37,28 @@ const forwardComplete = <In>(
  * @ignore
  */
 const holding = <In>(
-  next: Pick<ReducerStep<never>, "held" | "drop">,
+  next: Pick<ReducerStep<never>, "held" | "drop" | typeof HALT_AFTER>,
   step: ReducerStep<In>,
   own: () => unknown[],
   ownDrop: (predicate: (held: unknown) => boolean) => number,
 ): ReducerStep<In> => {
   step.held = () => [...own(), ...(next.held ? next.held() : [])];
   step.drop = (predicate) => ownDrop(predicate) + (next.drop ? next.drop(predicate) : 0);
+  if (next[HALT_AFTER]) step[HALT_AFTER] = true;
   return step;
+};
+
+/**
+ * Throw a RangeError unless `value` is a number usable as a size: an integer
+ * `>= min` (Infinity allowed only when `allowInfinity`).
+ * @ignore
+ */
+const checkSize = (name: string, value: unknown, min: number, allowInfinity: boolean): void => {
+  if (typeof value === "number" && value >= min && (Number.isInteger(value) || (allowInfinity && value === Infinity)))
+    return;
+  throw new RangeError(
+    `${name}: expected an integer >= ${min}${allowInfinity ? " (or Infinity)" : ""}, got ${String(value)}`,
+  );
 };
 
 /** Remove, in place, the items of `list` that `predicate` matches; returns how many. */
@@ -83,19 +98,31 @@ export const filter =
     forwardComplete(conjoin, (init, item) => (predicate(item) ? conjoin(init, item) : init));
 
 /**
- * Create a transducer that halts after a given number of values
+ * Create a transducer that passes on the first `limit` values and then
+ * stops. It stops right after emitting its last item (the source is not
+ * pulled again); `take(0)` pulls nothing. Throws a `RangeError` for a
+ * `limit` that is not a non-negative integer (or Infinity).
  * @kind function
  * @name take
  * @param limit maximum total items to emit
  * @returns transducer
  */
-export const take =
-  <In>(limit: number): Transducer<In, In> =>
-  (conjoin) => {
+export const take = <In>(limit: number): Transducer<In, In> => {
+  checkSize("take", limit, 0, true);
+  return (conjoin) => {
     let amount = 0;
-    // biome-ignore lint/complexity/noCommaOperator: deliberate single-expression step function
-    return forwardComplete(conjoin, (init, item) => (amount < limit ? (amount++, conjoin(init, item)) : HALT));
+    const step: ReducerStep<In> = (init, item) => {
+      if (amount >= limit) return HALT;
+      amount++;
+      const out = conjoin(init, item);
+      if (out !== HALT && amount === limit) (out as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER] = true;
+      return out;
+    };
+    forwardComplete(conjoin, step);
+    if (limit === 0) step[HALT_AFTER] = true;
+    return step;
   };
+};
 
 /**
  * Create a transducer that drops the first N values
@@ -106,9 +133,9 @@ export const take =
  * @returns transducer
  * @see reject
  */
-export const drop =
-  <In>(limit: number): Transducer<In, In> =>
-  (conjoin) => {
+export const drop = <In>(limit: number): Transducer<In, In> => {
+  checkSize("drop", limit, 0, true);
+  return (conjoin) => {
     let amount = 0;
     return forwardComplete(conjoin, (init, item) => {
       const pass = amount >= limit;
@@ -116,6 +143,7 @@ export const drop =
       return pass ? conjoin(init, item) : init;
     });
   };
+};
 
 /**
  * Create a transducer that rejects values matching a predicate.
@@ -143,9 +171,9 @@ export const reject =
  * @param limit size of group
  * @returns transducer
  */
-export const group =
-  <In>(limit: number): Transducer<In, In[]> =>
-  (conjoin) => {
+export const group = <In>(limit: number): Transducer<In, In[]> => {
+  checkSize("group", limit, 1, false);
+  return (conjoin) => {
     const partition: In[] = [];
     const step: ReducerStep<In> = (init, item) => {
       partition.push(item);
@@ -166,6 +194,7 @@ export const group =
       (predicate) => dropFrom(partition, predicate),
     );
   };
+};
 
 /**
  * Create a transducer that accumulates items into a result and emits them
@@ -270,6 +299,8 @@ export const interpose =
           return HALT;
         }
         init = out;
+        // The separator was the last item wanted (take(n) downstream): keep it, drop the item.
+        if ((init as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER]) return init;
       }
       started = true;
       return conjoin(init, item);
