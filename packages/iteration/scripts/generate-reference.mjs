@@ -13,7 +13,7 @@
 // To change an entry, edit the JSDoc in src/ and run the script again; do not edit the generated file.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
@@ -29,6 +29,12 @@ function loadProgram() {
   const options = { ...parsed.options, noEmit: true, declaration: false, declarationMap: false, sourceMap: false };
   return ts.createProgram([join(root, "src", "index.ts")], options);
 }
+
+// A namespace re-export (`export * as transducers from "./transducers.ts"`) targets a module symbol, whose
+// compiler name is the quoted ABSOLUTE path of the file. Writing that into the reference would make the output
+// depend on where the repository is checked out, so show it relative to src/ instead.
+const displayName = (symbol) =>
+  symbol.name.startsWith('"') ? `./${relative(join(root, "src"), symbol.name.slice(1, -1)).split("\\").join("/")}` : symbol.name;
 
 const text = (parts) => ts.displayPartsToString(parts ?? []);
 // `{@link X}` is rendered by the compiler as `{@link X}` text; show it as code.
@@ -140,7 +146,7 @@ function entryFor(label, symbol, checker, kind, alias) {
   const own = alias && alias.name !== symbol.name ? alias : undefined;
   const tags = tagsOf(own?.getJsDocTags(checker).length ? own : symbol, checker);
   const out = [`### ${kind} ${label}`];
-  const summary = own ? [`Alias of \`${symbol.name}\`.`, summaryOf(own, checker)].filter(Boolean).join(" ") : summaryOf(symbol, checker);
+  const summary = own ? [`Alias of \`${displayName(symbol)}\`.`, summaryOf(own, checker)].filter(Boolean).join(" ") : summaryOf(symbol, checker);
   if (summary) out.push(summary);
   if (kind === "namespace") out.push(`Members are listed below as \`${label}.<name>\`.`);
   if (own && !tags.deprecated.length) {

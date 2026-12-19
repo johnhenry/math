@@ -190,7 +190,7 @@ Every export of `@johnhenry/iteration` (the package index), with its signature a
 
 ### namespace channelDecorators
 
-Alias of `"/home/christopher/Projects/math-upstream.worktrees/final-followups/packages/iteration/src/channel-decorators"`.
+Alias of `./channel-decorators`.
 
 Members are listed below as `channelDecorators.<name>`.
 
@@ -198,7 +198,7 @@ Members are listed below as `channelDecorators.<name>`.
 
 ### namespace transducers
 
-Alias of `"/home/christopher/Projects/math-upstream.worktrees/final-followups/packages/iteration/src/transducers"`.
+Alias of `./transducers`.
 
 Members are listed below as `transducers.<name>`.
 

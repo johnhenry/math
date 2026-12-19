@@ -56,3 +56,12 @@ test("reference.md is up to date with the JSDoc (run `npm run docs` after changi
     "docs/reference.md differs from the generated output: run `npm run docs` in packages/iteration and commit it",
   );
 });
+
+test("reference.md does not depend on where the repository is checked out", () => {
+  // a namespace re-export used to print the absolute path of the machine that generated the file
+  assert.doesNotMatch(
+    reference,
+    /\/home\/|\/Users\/|\/tmp\/|\/private\/|[A-Za-z]:\\|worktrees/,
+    "reference.md contains an absolute or machine-specific path",
+  );
+});
