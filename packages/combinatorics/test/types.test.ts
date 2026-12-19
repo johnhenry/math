@@ -1,7 +1,7 @@
 // Compile-time assertions: `npm run typecheck` fails if any of these stop holding.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cartesianPower, combinations, permutations, product } from "../src/index.ts";
+import { cartesianPower, combinations, diagonalProduct, permutations, product } from "../src/index.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 function assertType<_T extends true>() {}
@@ -36,4 +36,16 @@ test("permutations accepts the documented null r", () => {
   const b = permutations([1, 2], undefined);
   assertType<Equal<typeof b, Generator<number[]>>>();
   assert.deepStrictEqual([...permutations([1, 2], null)].length, 2);
+});
+
+test("diagonalProduct is typed as a tuple generator", () => {
+  const a = diagonalProduct([1, 2], ["a"]);
+  assertType<Equal<typeof a, Generator<[number, string]>>>();
+  const b = diagonalProduct();
+  assertType<Equal<typeof b, Generator<[]>>>();
+  const c = diagonalProduct(new Set([true]), "ab");
+  assertType<Equal<typeof c, Generator<[boolean, string]>>>();
+  // @ts-expect-error an input must be iterable
+  diagonalProduct([1], 5);
+  assert.ok(true);
 });

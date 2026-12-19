@@ -6,5 +6,6 @@
  */
 
 export { combinations, combinationsWithReplacement } from "./combinations.ts";
+export { diagonalProduct } from "./diagonal.ts";
 export { permutations } from "./permutations.ts";
 export { cartesianPower, permutationsWithReplacement, product } from "./product.ts";
