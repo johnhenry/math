@@ -195,3 +195,23 @@ test("valid r still agrees with the counting functions", () => {
     }
   }
 });
+
+// ---- huge but valid r ------------------------------------------------------
+// Practical limit: an r above 2**32 - 1 cannot be a tuple (array) length, so it
+// yields nothing, like any other invalid r. It must neither throw nor burn time.
+
+test("r above the array-length limit yields nothing and does not throw", () => {
+  const started = performance.now();
+  for (const r of [2 ** 32, 2 ** 40, Number.MAX_SAFE_INTEGER]) {
+    assert.deepStrictEqual(take(combinationsWithReplacement([1], r)), []);
+    assert.deepStrictEqual(take(combinationsWithReplacement([], r)), []);
+    assert.deepStrictEqual(take(combinations([1], r)), []);
+    assert.deepStrictEqual(take(permutations([1], r)), []);
+  }
+  assert.ok(performance.now() - started < 2000, "huge r must be answered immediately");
+});
+
+test("the largest array length is still valid for an empty result", () => {
+  assert.deepStrictEqual(take(combinationsWithReplacement([], 2 ** 32 - 1)), []);
+  assert.deepStrictEqual(take(combinations([1, 2], 2 ** 32 - 1)), []);
+});
