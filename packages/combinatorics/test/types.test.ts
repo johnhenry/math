@@ -29,3 +29,11 @@ test("other generators yield arrays of the element type", () => {
   assertType<Equal<typeof w, Generator<boolean[]>>>();
   assert.ok(true);
 });
+
+test("permutations accepts the documented null r", () => {
+  const a = permutations([1, 2], null);
+  assertType<Equal<typeof a, Generator<number[]>>>();
+  const b = permutations([1, 2], undefined);
+  assertType<Equal<typeof b, Generator<number[]>>>();
+  assert.deepStrictEqual([...permutations([1, 2], null)].length, 2);
+});
