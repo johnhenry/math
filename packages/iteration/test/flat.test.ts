@@ -516,3 +516,89 @@ describe("count: increments must be positive and finite", () => {
     assert.deepEqual([it.next().value, it.next().value], [5, 6]);
   });
 });
+
+describe("review fixes", () => {
+  test("filterAsync / rejectAsync / partitionAsync await an async predicate, like mapAsync", async () => {
+    const gt2 = async (x: number) => x > 2;
+    assert.deepEqual(await collect(filterAsync(gt2, [1, 2, 3, 4])), [3, 4]);
+    assert.deepEqual(await collect(filterAsync(gt2, asyncFromArray([1, 2, 3, 4]))), [3, 4]);
+    assert.deepEqual(await collect(rejectAsync(gt2, [1, 2, 3, 4])), [1, 2]);
+    assert.deepEqual(await collect(rejectAsync(gt2, asyncFromArray([1, 2, 3, 4]))), [1, 2]);
+    assert.deepEqual(await partitionAsync(gt2, [1, 2, 3, 4]), [
+      [3, 4],
+      [1, 2],
+    ]);
+    assert.deepEqual(await partitionAsync(gt2, asyncFromArray([1, 2, 3, 4])), [
+      [3, 4],
+      [1, 2],
+    ]);
+    // a thenable that is not a Promise, and a predicate that resolves to a falsy value
+    const thenable = (x: number) => ({ then: (resolve: (v: boolean) => void) => resolve(x % 2 === 0) });
+    assert.deepEqual(await collect(filterAsync(thenable, [1, 2, 3, 4])), [2, 4]);
+    assert.deepEqual(await collect(filterAsync(async (_x, i) => i % 2 === 0, ["a", "b", "c"])), ["a", "c"]);
+  });
+
+  test("an async predicate that rejects ends the stream and closes the source once", async () => {
+    const boom = new Error("predicate boom");
+    for (const run of [
+      (s: ReturnType<typeof closable>) =>
+        collect(
+          filterAsync(async (x: number) => {
+            if (x === 2) throw boom;
+            return true;
+          }, s),
+        ),
+      (s: ReturnType<typeof closable>) =>
+        collect(
+          rejectAsync(async (x: number) => {
+            if (x === 2) throw boom;
+            return false;
+          }, s),
+        ),
+      (s: ReturnType<typeof closable>) =>
+        partitionAsync(async (x: number) => {
+          if (x === 2) throw boom;
+          return true;
+        }, s),
+    ]) {
+      const s = closable();
+      await assert.rejects(run(s), boom);
+      assert.equal(s.closed, 1);
+      assert.equal(s.pulled, 3);
+    }
+  });
+
+  test("filterAsync with an async predicate pulls only what the consumer asks for", async () => {
+    const s = closable();
+    const it = filterAsync(async (x: number) => x % 2 === 1, s);
+    assert.deepEqual((await it.next()).value, 1);
+    assert.equal(s.pulled, 2);
+    await it.return(undefined);
+    assert.equal(s.closed, 1);
+  });
+
+  test("rangeSync / rangeAsync never yield -0", async () => {
+    assert.deepEqual([...rangeSync(-0, 2)], [0, 1]);
+    assert.ok(Object.is([...rangeSync(-0, 2)][0], 0));
+    assert.ok([...rangeSync(-0, -2)].every((v) => !Object.is(v, -0)));
+    assert.ok(Object.is([...rangeSync(0, -2, -1)][0], 0));
+    assert.ok(Object.is((await collect(rangeAsync(-0, 2)))[0], 0));
+    assert.ok(Object.is([...rangeSync(-1, 1)][1], 0));
+    assert.ok(Object.is([...rangeSync(1, -1, -1)][1], 0));
+  });
+
+  test("number ranges beyond Number.MAX_SAFE_INTEGER are a RangeError at the call; bigint is the way", () => {
+    const big = Number.MAX_SAFE_INTEGER;
+    assert.throws(() => rangeSync(2 ** 53, 2 ** 53 + 4), RangeError);
+    assert.throws(() => rangeAsync(2 ** 53, 2 ** 53 + 4), RangeError);
+    assert.throws(() => rangeSync(0, 2 ** 54), RangeError);
+    assert.throws(() => rangeSync(-(2 ** 53), 0), RangeError);
+    assert.throws(() => rangeSync(0, 10, 2 ** 53), RangeError);
+    assert.throws(() => rangeSync(0, -(2 ** 60), -1), RangeError);
+    assert.deepEqual([...rangeSync(big - 2, big)], [big - 2, big - 1]);
+    assert.deepEqual([...rangeSync(-big, -big + 2)], [-big, -big + 1]);
+    assert.deepEqual([...rangeSync(2n ** 53n, 2n ** 53n + 3n)], [2n ** 53n, 2n ** 53n + 1n, 2n ** 53n + 2n]);
+    // an infinite stop is still allowed
+    assert.equal(rangeSync(0, Number.POSITIVE_INFINITY).next().value, 0);
+  });
+});
