@@ -3,14 +3,26 @@
  *
  * Both drain their source eagerly (timing depends on when values arrive,
  * not on when the consumer reads) and queue what they emit until the
- * consumer reads it. Both take an injectable `clock`, so they can be driven
+ * consumer reads it. Draining yields to the event loop every few hundred
+ * consecutive items, so a source that resolves on microtasks alone cannot
+ * starve the timers. Both take an injectable `clock`, so they can be driven
  * by a fake clock in tests or by a host's own scheduler, and an optional
  * `signal`. On abort, on a source error, and on consumer exit they clear
  * their timer and close (`return()`) the source.
  */
 
 import { type SignalOptions, throwIfAborted } from "./abort.ts";
-import { type AnyIterable, closeAll, createFailure, entryOf, listenAbort, pull, Wakeup } from "./internal.ts";
+import {
+  type AnyIterable,
+  closeAll,
+  createFailure,
+  createSlice,
+  entryOf,
+  listenAbort,
+  pull,
+  Wakeup,
+  yieldToMacrotask,
+} from "./internal.ts";
 
 /**
  * The timer functions the time operators use. Defaults to the host's
@@ -22,6 +34,13 @@ export interface Clock {
   setTimeout(callback: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
   now(): number;
+  /**
+   * Optional. How the eager pumps give timers a turn after a few hundred consecutive items. When an
+   * injected clock supplies it the time operators use it; otherwise they use the host's real
+   * macrotask (captured at load, so it still works when a test framework fakes the global timers).
+   * A virtual clock should resolve it by advancing its own time, or the pump cannot make progress.
+   */
+  yield?(): Promise<void>;
 }
 
 export interface TimeOptions extends SignalOptions {
@@ -55,6 +74,8 @@ const checkMs = (name: string, ms: number): void => {
 const timed = async function* <T>(
   iterable: AnyIterable<T>,
   { signal }: SignalOptions,
+  now: () => number,
+  yieldTurn: () => Promise<void>,
   setup: (emit: (value: T) => void) => { onValue(value: T): void; onEnd(): void; dispose(): void },
 ): AsyncGenerator<T> {
   throwIfAborted(signal);
@@ -75,6 +96,7 @@ const timed = async function* <T>(
   });
   const pump = async () => {
     try {
+      const slice = createSlice(now);
       while (!stopped) {
         const result = await pull(entry);
         if (stopped) return;
@@ -85,6 +107,7 @@ const timed = async function* <T>(
           return;
         }
         hooks.onValue(result.value);
+        if (slice.due()) await yieldTurn();
       }
     } catch (error) {
       hooks.dispose(); // drop a waiting value; stop the timer
@@ -135,52 +158,58 @@ export const debounceAsync = <T>(
   { clock = systemClock, signal }: TimeOptions = {},
 ): AsyncGenerator<T> => {
   checkMs("debounceAsync", ms);
-  return timed<T>(iterable, { signal }, (emit) => {
-    let timer: unknown;
-    let armed = false;
-    let waiting = false;
-    let value: T | undefined;
-    let lastAt = 0;
-    const fire = () => {
-      armed = false;
-      if (!waiting) return;
-      // Re-arm rather than reset the timer on every value: one timer per
-      // quiet period instead of one per value.
-      const elapsed = clock.now() - lastAt;
-      if (elapsed < ms) {
-        armed = true;
-        timer = clock.setTimeout(fire, ms - elapsed);
-        return;
-      }
-      const out = value as T;
-      waiting = false;
-      value = undefined;
-      emit(out);
-    };
-    return {
-      onValue(next) {
-        value = next;
-        waiting = true;
-        lastAt = clock.now();
-        if (!armed) {
+  return timed<T>(
+    iterable,
+    { signal },
+    () => clock.now(),
+    () => (clock.yield ? clock.yield() : yieldToMacrotask()),
+    (emit) => {
+      let timer: unknown;
+      let armed = false;
+      let waiting = false;
+      let value: T | undefined;
+      let lastAt = 0;
+      const fire = () => {
+        armed = false;
+        if (!waiting) return;
+        // Re-arm rather than reset the timer on every value: one timer per
+        // quiet period instead of one per value.
+        const elapsed = clock.now() - lastAt;
+        if (elapsed < ms) {
           armed = true;
-          timer = clock.setTimeout(fire, ms);
+          timer = clock.setTimeout(fire, ms - elapsed);
+          return;
         }
-      },
-      onEnd() {
-        if (armed) clock.clearTimeout(timer);
-        armed = false;
-        if (waiting) {
-          waiting = false;
-          emit(value as T);
-        }
-      },
-      dispose() {
-        if (armed) clock.clearTimeout(timer);
-        armed = false;
-      },
-    };
-  });
+        const out = value as T;
+        waiting = false;
+        value = undefined;
+        emit(out);
+      };
+      return {
+        onValue(next) {
+          value = next;
+          waiting = true;
+          lastAt = clock.now();
+          if (!armed) {
+            armed = true;
+            timer = clock.setTimeout(fire, ms);
+          }
+        },
+        onEnd() {
+          if (armed) clock.clearTimeout(timer);
+          armed = false;
+          if (waiting) {
+            waiting = false;
+            emit(value as T);
+          }
+        },
+        dispose() {
+          if (armed) clock.clearTimeout(timer);
+          armed = false;
+        },
+      };
+    },
+  );
 };
 
 /**
@@ -209,54 +238,60 @@ export const throttleAsync = <T>(
   if (!leading && !trailing) {
     throw new RangeError("throttleAsync: leading and trailing cannot both be false");
   }
-  return timed<T>(iterable, { signal }, (emit) => {
-    let timer: unknown;
-    let open = false;
-    let waiting = false;
-    let value: T | undefined;
-    const close = () => {
-      open = false;
-      if (trailing && waiting) {
-        const out = value as T;
-        waiting = false;
-        value = undefined;
-        emit(out);
-        openWindow();
-      }
-    };
-    const openWindow = () => {
-      open = true;
-      timer = clock.setTimeout(close, ms);
-    };
-    return {
-      onValue(next) {
-        if (open) {
-          if (trailing) {
+  return timed<T>(
+    iterable,
+    { signal },
+    () => clock.now(),
+    () => (clock.yield ? clock.yield() : yieldToMacrotask()),
+    (emit) => {
+      let timer: unknown;
+      let open = false;
+      let waiting = false;
+      let value: T | undefined;
+      const close = () => {
+        open = false;
+        if (trailing && waiting) {
+          const out = value as T;
+          waiting = false;
+          value = undefined;
+          emit(out);
+          openWindow();
+        }
+      };
+      const openWindow = () => {
+        open = true;
+        timer = clock.setTimeout(close, ms);
+      };
+      return {
+        onValue(next) {
+          if (open) {
+            if (trailing) {
+              value = next;
+              waiting = true;
+            }
+            return;
+          }
+          if (leading) {
+            emit(next);
+          } else {
             value = next;
             waiting = true;
           }
-          return;
-        }
-        if (leading) {
-          emit(next);
-        } else {
-          value = next;
-          waiting = true;
-        }
-        openWindow();
-      },
-      onEnd() {
-        if (open) clock.clearTimeout(timer);
-        open = false;
-        if (trailing && waiting) {
-          waiting = false;
-          emit(value as T);
-        }
-      },
-      dispose() {
-        if (open) clock.clearTimeout(timer);
-        open = false;
-      },
-    };
-  });
+          openWindow();
+        },
+        onEnd() {
+          if (open) clock.clearTimeout(timer);
+          open = false;
+          if (trailing && waiting) {
+            waiting = false;
+            emit(value as T);
+          }
+        },
+        dispose() {
+          if (open) clock.clearTimeout(timer);
+          open = false;
+        },
+      };
+    },
+  );
 };

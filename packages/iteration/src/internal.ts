@@ -162,3 +162,72 @@ export const closeAllSync = (entries: Iterable<{ it: Iterator<unknown>; done: bo
     }
   }
 };
+
+/**
+ * Resolve on a later macrotask, so timers and I/O callbacks that are due can
+ * run. Uses `setImmediate` where present (Node, Bun, Deno), else a
+ * `MessageChannel` round trip (browsers, workers), else `setTimeout(0)`.
+ * The host functions are captured once, at module load: a test framework that
+ * fakes the live globals (`setImmediate`, `setTimeout`) later must not be able
+ * to stall a pump that is only trying to give the event loop a turn.
+ * `yieldOps.count` counts the yields (a test hook).
+ */
+export const yieldOps = { count: 0 };
+type Channel = {
+  port1: { onmessage: (() => void) | null; ref?: () => void; unref?: () => void };
+  port2: { postMessage(m: unknown): void };
+};
+type HostGlobals = {
+  setImmediate?: (cb: () => void) => unknown;
+  setTimeout?: (cb: () => void, ms: number) => unknown;
+  MessageChannel?: new () => Channel;
+};
+const host = globalThis as unknown as HostGlobals;
+const realSetImmediate = typeof host.setImmediate === "function" ? host.setImmediate.bind(globalThis) : undefined;
+const realSetTimeout = typeof host.setTimeout === "function" ? host.setTimeout.bind(globalThis) : undefined;
+const RealMessageChannel = typeof host.MessageChannel === "function" ? host.MessageChannel : undefined;
+let channel: Channel | undefined;
+const channelWaiters: Array<() => void> = [];
+export const yieldToMacrotask = (): Promise<void> =>
+  new Promise<void>((resolve) => {
+    yieldOps.count++;
+    if (realSetImmediate) {
+      realSetImmediate(resolve);
+    } else if (RealMessageChannel) {
+      if (!channel) {
+        channel = new RealMessageChannel();
+        channel.port1.onmessage = () => {
+          channelWaiters.shift()?.();
+          // Idle: don't keep a Node-like host alive just for this port.
+          if (channelWaiters.length === 0) channel?.port1.unref?.();
+        };
+      }
+      // While a yield is pending the port must stay referenced: an unref'd port
+      // with nothing else holding the loop would let the host exit (or hang) mid-yield.
+      channel.port1.ref?.();
+      channelWaiters.push(resolve);
+      channel.port2.postMessage(null);
+    } else {
+      (realSetTimeout ?? globalThis.setTimeout)(resolve, 0);
+    }
+  });
+
+/**
+ * Decides when an eager pump must give timers a turn. A pump over a source
+ * that resolves on microtasks alone never lets the event loop reach a
+ * macrotask, so `due()` turns true after `maxItems` consecutive items or
+ * `maxMs` of continuous work. The count makes it deterministic under a fake
+ * clock (whose `now()` does not advance); the clock bounds slow items.
+ */
+export const createSlice = (now: () => number, maxItems = 256, maxMs = 8) => {
+  let items = 0;
+  let start = now();
+  return {
+    due(): boolean {
+      if (++items < maxItems && (items & 15 || now() - start < maxMs)) return false;
+      items = 0;
+      start = now();
+      return true;
+    },
+  };
+};

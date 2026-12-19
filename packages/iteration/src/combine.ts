@@ -15,7 +15,9 @@
  * The "latest value" combinators (combineLatestAsync, withLatestFromAsync,
  * latestAsync, sampleAsync) drain some inputs eagerly: they keep pulling
  * from them whether or not the consumer is reading, and keep only the
- * newest value. Like every generator in this library they start when the
+ * newest value. They yield to the event loop every so often (a macrotask
+ * after a few hundred consecutive items), so a source that resolves on
+ * microtasks alone cannot starve timers. Like every generator in this library they start when the
  * consumer first calls `next()`.
  */
 
@@ -24,12 +26,14 @@ import {
   type AnyIterable,
   closeAll,
   createFailure,
+  createSlice,
   type Entry,
   entryOf,
   type Failure,
   listenAbort,
   pull,
   Wakeup,
+  yieldToMacrotask,
 } from "./internal.ts";
 
 /** The value type of an async or sync iterable. */
@@ -52,6 +56,9 @@ const isOptions = (value: unknown): boolean =>
  * `onValue` gets each value, `onEnd` runs once it ends, and an error fails
  * the whole combinator.
  */
+const now = (): number =>
+  typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+
 const pump = async <T>(
   entry: Entry<T>,
   isStopped: () => boolean,
@@ -60,6 +67,7 @@ const pump = async <T>(
   failure: Failure,
 ): Promise<void> => {
   try {
+    const slice = createSlice(now);
     while (!isStopped()) {
       const result = await pull(entry);
       if (isStopped()) return;
@@ -68,6 +76,8 @@ const pump = async <T>(
         return;
       }
       onValue(result.value);
+      // A source that resolves on microtasks alone would starve timers.
+      if (slice.due()) await yieldToMacrotask();
     }
   } catch (error) {
     failure.fail(error);
