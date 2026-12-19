@@ -916,29 +916,28 @@ required. These functions are plain functions that validate and then return a ge
 generator functions themselves (`windowedSync.constructor.name` is `"Function"`). The enumerators in
 `@johnhenry/combinatorics` follow a different rule, see [Related packages](#related-packages).
 
-## Combinatorics — moved to `@johnhenry/math`
+## Combinatorics — `@johnhenry/combinatorics`
 
-`product`, `permutations`, `combinations`, and `combinationsWithReplacement`
-now live in [`@johnhenry/math`](../math)'s `Combinatorics`, alongside the counting
-functions they pair with (`binomial`, `permutationsCount`, …). Enumeration is
-mathematics rather than stream plumbing, and having both faces in one place
-lets the library assert that they agree.
+`product`, `permutations`, `combinations` and `combinationsWithReplacement` are not part of this package.
+They live in [`@johnhenry/combinatorics`](../combinatorics) (published on npm; source in `packages/combinatorics`
+of this repository), together with `diagonalProduct`, `dependentProduct`, power sets, exact `bigint` counts and
+random access. The same four generators also exist as `Combinatorics.*` statics in `@johnhenry/math`, but those
+are deprecated and are being removed in `@johnhenry/math` 0.4.0. The counting functions
+(`Combinatorics.factorial`, `binomial`, `permutationsCount`, ...) stay in `@johnhenry/math`.
 
 ```javascript
-import { Combinatorics } from "@johnhenry/math";
+import { combinations, combinationsCount } from "@johnhenry/combinatorics";
 
-[...Combinatorics.combinations([1, 2, 3], 2)]; // [[1,2],[1,3],[2,3]]
-Combinatorics.binomial(3, 2); // 3n — the count of exactly the above
+[...combinations([1, 2, 3], 2)]; // [[1,2],[1,3],[2,3]]
+combinationsCount(3, 2); // 3n, the count of exactly the above
 ```
 
-The `Async` duals were dropped rather than moved: they only wrapped
-"materialize the source, then run the same sync generator" (these algorithms
-are inherently collect-then-compute, in Python too), so `exhaustAsync` from
-this package plus the sync generator gives the identical result.
-
-The `Combinatorics` enumerators are synchronous and buffer their inputs. A
-dedicated `@johnhenry/combinatorics` package is planned and will take over
-enumeration; it does not exist yet, so use `@johnhenry/math` today.
+The `Async` duals were dropped rather than moved: they only wrapped "materialize the source, then run the same
+sync generator" (these algorithms are inherently collect-then-compute, in Python too), so `exhaustAsync` from
+this package plus the sync generator gives the identical result. `@johnhenry/combinatorics` is synchronous only,
+but `product` pulls its first input lazily, so an infinite first input streams. To move off `Combinatorics.*`,
+see "Migrating from `Combinatorics.*`" in the
+[combinatorics README](../combinatorics/README.md#migrating-from-combinatorics-in-johnhenrymath).
 
 ## Terminal consumers (`@johnhenry/iteration/consumers`)
 
@@ -1454,13 +1453,17 @@ withEmitter(c, source);
 
 ## Related packages
 
-- **`@johnhenry/combinatorics`** lives in the same repository, as `packages/combinatorics`; see its README.
-  It enumerates products, permutations and combinations lazily as plain generators. The two follow different
-  rules for invalid arguments: here, an invalid size or count throws a `RangeError` at the call; there, an
-  invalid `r` or index yields an empty sequence, `undefined` or `0n` instead of throwing. Read each
-  package's README for its rule rather than assuming one from the other.
-- **[`@johnhenry/math`](../math)** has the counting functions (`binomial`, `permutationsCount`, and so on)
-  and the original `Combinatorics` enumerators. Its counts throw a `RangeError` for invalid arguments.
+- **[`@johnhenry/combinatorics`](../combinatorics)** lives in the same repository, as `packages/combinatorics`.
+  It enumerates products, permutations and combinations lazily as plain generators. The two packages follow
+  different rules for invalid arguments. Here (since 0.2.0), an invalid size, count or bound throws a
+  `RangeError` at the call (`chunkedSync(it, 0)`, `windowedSync(it, 0)`). There, an invalid `r` or index does not
+  throw: `permutations([1, 2, 3], 1.5)` yields nothing, `nthProduct` returns `undefined` for an out-of-range
+  index and the counts return `0n`. Read each package's README for its rule rather than assuming one from the
+  other.
+- **[`@johnhenry/math`](../math)** has the counting functions (`Combinatorics.binomial`, `permutationsCount`,
+  `factorial`, ...), which throw a `RangeError` for invalid arguments. Its `Combinatorics.product`,
+  `permutations`, `combinations` and `combinationsWithReplacement` enumerators are deprecated in favor of
+  `@johnhenry/combinatorics` and are removed in 0.4.0.
 - **[`@johnhenry/temporals`](https://github.com/johnhenry/temporals)** `Seq` is a *re-iterable* lazy sequence:
   each pass starts over. Everything in this package consumes a *one-shot* iterable (a generator is used up
   by one pass; `teeSync` / `teeAsync` and `cycleSync` are how to read one source more than once).
