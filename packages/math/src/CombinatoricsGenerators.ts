@@ -23,8 +23,9 @@
  *
  * ## Invalid `r`
  *
- * `r` is valid only if it is a `number`, an integer and `>= 0` (`-0` counts as
- * 0). Any other `r` (negative, `1.5`, `NaN`, `Infinity`, a string, a bigint, a
+ * `r` is valid only if it is a `number`, an integer, `>= 0` (`-0` counts as 0)
+ * and at most `2**32 - 1` (the longest tuple an array can hold; a larger `r` is a
+ * practical limit, answered with an empty sequence rather than a throw). Any other `r` (negative, `1.5`, `NaN`, `Infinity`, a string, a bigint, a
  * missing required `r`) yields NOTHING: an empty sequence, never a throw and
  * never an endless loop. `permutations` alone treats `undefined`/`null` as
  * "full length". `r` greater than the pool size is also empty.
@@ -38,9 +39,16 @@
  * nothing is removed yet.
  */
 
-/** True when `r` is a number, an integer and `>= 0` (`-0` included). */
+/** Largest tuple length: an array cannot be longer, so a larger `r` cannot be materialized. */
+const MAX_R = 2 ** 32 - 1;
+
+/**
+ * True when `r` is a number, an integer, `>= 0` (`-0` included) and at most
+ * `2**32 - 1`, the longest tuple an array can hold. A larger `r` is treated like
+ * any other invalid `r` (it yields nothing; it never throws).
+ */
 function validR(r: unknown): r is number {
-  return typeof r === "number" && Number.isInteger(r) && r >= 0;
+  return typeof r === "number" && Number.isInteger(r) && r >= 0 && r <= MAX_R;
 }
 
 function* productFromPools<T>(pools: T[][]): Generator<T[]> {

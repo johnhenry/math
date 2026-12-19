@@ -215,3 +215,14 @@ test("the largest array length is still valid for an empty result", () => {
   assert.deepStrictEqual(take(combinationsWithReplacement([], 2 ** 32 - 1)), []);
   assert.deepStrictEqual(take(combinations([1, 2], 2 ** 32 - 1)), []);
 });
+
+test("a non-iterable input throws a TypeError (numbers and array-likes are not iterables)", () => {
+  for (const bad of [5, { length: 2 }, null, undefined, {}]) {
+    assert.throws(() => take(permutations(bad as never, 1)), TypeError);
+    assert.throws(() => take(combinations(bad as never, 1)), TypeError);
+    assert.throws(() => take(combinationsWithReplacement(bad as never, 1)), TypeError);
+    assert.throws(() => take(product(bad as never)), TypeError);
+    assert.throws(() => take(product([1], bad as never)), TypeError);
+  }
+  assert.deepStrictEqual(take(combinations("abc", 2)).length, 3, "strings stay valid iterables");
+});
