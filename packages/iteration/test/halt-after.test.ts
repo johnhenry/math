@@ -202,6 +202,43 @@ describe("size validation (RangeError, thrown when the transducer is created)", 
   });
 });
 
+describe("review fixes", () => {
+  test("transducePush.complete() does not return the buffer still marked HALT_AFTER", () => {
+    const pipe = transducePush(group(2), take(2));
+    assert.deepEqual([pipe.step(1), pipe.step(2), pipe.step(3)], [[], [[1, 2]], []]);
+    const flushed = pipe.complete();
+    assert.deepStrictEqual(flushed, [[3]]);
+    assert.equal(HALT_AFTER in flushed, false);
+    assert.deepEqual(Object.getOwnPropertySymbols(flushed), []);
+  });
+
+  test("transduceAsync(take(0)) closes an already-open source once, with or without a signal", async () => {
+    const without = closableAsync();
+    assert.deepEqual(await collect(transduceAsync(take(0))(without)), []);
+    assert.equal(without.pulled, 0);
+    assert.equal(without.closed, 1);
+    const withSignal = closableAsync();
+    const ac = new AbortController();
+    assert.deepEqual(await collect(transduceAsync(take(0))(withSignal, { signal: ac.signal })), []);
+    assert.equal(withSignal.pulled, 0);
+    assert.equal(withSignal.closed, 1);
+    const sync = closable();
+    assert.deepEqual(await collect(transduceAsync(take(0))(sync, { signal: ac.signal })), []);
+    assert.equal(sync.closed, 1);
+  });
+
+  test("a user transducer wrapped around take(0) does not forward the mark: it degrades to one pull then HALT", () => {
+    const user: lib.Transducer<number, number> = (next) => {
+      const inner = take<number>(0)(next);
+      return (buffer, item) => inner(buffer, item);
+    };
+    const s = closable();
+    assert.deepEqual([...transduceSync(user)(s)], []);
+    assert.equal(s.pulled, 1, "one item is pulled before the HALT arrives");
+    assert.equal(s.closed, 1);
+  });
+});
+
 test("the vendored (concatenated) module runs transducePush with take(n)", async () => {
   const src = new URL("../src/", import.meta.url);
   const parts: string[] = [];
