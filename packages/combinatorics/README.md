@@ -8,7 +8,9 @@ order. Pure ESM, zero runtime dependencies, `product` is typed as a tuple.
 npm install @johnhenry/combinatorics
 ```
 
-**CommonJS:** `require("@johnhenry/combinatorics")` works on Node.js >= 22.12 (`require(esm)`) (the entry and every subpath): the package is ESM-only and ships no CJS build, so it can be `require()`d only because none of its modules uses top-level `await`. Any entry point that did would throw `ERR_REQUIRE_ASYNC_MODULE`.
+Requires Node.js >= 26 (the `engines` field). Part of the [`@johnhenry/math` family](https://github.com/johnhenry/math); it is the home of the generators that `@johnhenry/math` exposes as the deprecated `Combinatorics.*` statics (see "Migrating from `Combinatorics.*`").
+
+**CommonJS:** `require("@johnhenry/combinatorics")` works (the entry and every subpath) through Node's `require(esm)`: the package is ESM-only and ships no CJS build, so it can be `require()`d only because none of its modules uses top-level `await`. Any entry point that did would throw `ERR_REQUIRE_ASYNC_MODULE`.
 
 ```ts
 import {
@@ -23,7 +25,13 @@ import {
 [...cartesianPower([0, 1], 3)];              // all 8 bit triples
 
 function* naturals() { for (let i = 0; ; i++) yield i; }
-for (const [a, b] of diagonalProduct(naturals(), naturals())) { /* [0,0], [0,1], [1,0], [0,2], [1,1], [2,0], ... */ }
+// both inputs are infinite, so take a bounded prefix: the first 6 pairs
+const firstPairs = [];
+for (const pair of diagonalProduct(naturals(), naturals())) {
+  firstPairs.push(pair);
+  if (firstPairs.length === 6) break;
+}
+firstPairs;                                  // [[0,0],[0,1],[1,0],[0,2],[1,1],[2,0]]
 
 permutationsCount(25);                       // 15511210043330985984000000n  (exact bigint)
 nthPermutation([..."ABCD"], 5);              // ["A","D","C","B"]  (the 6th, found without enumerating)
@@ -129,7 +137,7 @@ const sizes = { red: ["S", "M"], blue: ["L"], green: [] };
 
 - **Pruning.** A maker returning an empty iterable cuts that whole subtree, so backtracking
   searches (N-queens style: each maker returns only the safe columns) never visit dead
-  branches. See `examples/08-lazy-and-dependent.mjs`.
+  branches. See `examples/08-lazy-and-dependent.mjs` in the repository's root `examples/` folder (it is not part of the npm package).
 - **Depth first and lazy at every level.** Only the iterators on the current path are open;
   nothing is buffered, makers run only when their prefix is reached. Iterative with an
   explicit stack, so depth is not limited by the call stack. `dependentProduct(first)` with
@@ -222,10 +230,11 @@ input, so pass an array when calling in a loop.
 
 **Cost.** Binomials are updated incrementally, never recomputed, and big products use a
 balanced product tree, so the work is near-linear in the input size plus BigInt arithmetic on
-the index and counts, which grows with the size of the answer. On a typical machine,
+the index and counts, which grows with the size of the answer. With
+`const range = (n) => Array.from({ length: n }, (_, i) => i)`, on a typical machine,
 `nthCombination(range(4000), 0, 2000)` takes a few milliseconds,
 `nthPermutation(range(80000), 0)` a few tens, and `permutationsCount(80000)` (a number with
-about a million bits) a few hundred. `distinctPermutationsCount` is a multinomial for the
+about a million bits) a few tens of milliseconds too (measured: 6, 25 and 41 ms). `distinctPermutationsCount` is a multinomial for the
 default `r` and O(`r` x input size) BigInt operations for a shorter `r`.
 
 ## Power sets and multisets
@@ -243,14 +252,86 @@ value's first appearance. **"Equal" means SameValueZero** (a `Map` key): `NaN` e
 its work is proportional to the number of results (`distinctCombinations(range(60), 59)` is
 instant).
 
-## Relationship to `@johnhenry/math`
+## Migrating from `Combinatorics.*` in `@johnhenry/math`
 
 `product`, `permutations`, `combinations` and `combinationsWithReplacement` also exist as
-`Combinatorics.*` statics in `@johnhenry/math`, where they are deprecated and will be
-removed. They follow the same invalid-`r` rule there. `@johnhenry/math`'s
-`Combinatorics.binomial` and friends are numeric counting functions for math code
-(`Combinatorics.binomial(3, 1.5)` throws a `RangeError`, where an enumerator answers
-"none"); the exact `bigint` counts above live in this package.
+`Combinatorics.*` statics in `@johnhenry/math`, where they are deprecated and will be removed.
+The numeric counting functions of math's `Combinatorics` (`binomial`, `permutationsCount`) have
+exact `bigint` counterparts here. Everything else on `Combinatorics` (`bell`, `partitionCount`,
+`derangements`, Stirling numbers, ...) stays in `@johnhenry/math`.
+
+Before:
+
+```ts
+import { Combinatorics } from "@johnhenry/math";
+
+[...Combinatorics.product([1, 2], [3, 4])];            // [[1,3],[1,4],[2,3],[2,4]]
+[...Combinatorics.permutations([1, 2, 3], 2)];         // [[1,2],[1,3],[2,1],[2,3],[3,1],[3,2]]
+[...Combinatorics.combinations("ABC", 2)];             // [["A","B"],["A","C"],["B","C"]]
+[...Combinatorics.combinationsWithReplacement([1, 2], 2)]; // [[1,1],[1,2],[2,2]]
+Combinatorics.permutationsCount(5, 2);                 // 20n
+Combinatorics.binomial(5, 2);                          // 10n
+```
+
+After (the same results):
+
+```ts
+import {
+  product, permutations, combinations, combinationsWithReplacement,
+  permutationsCount, combinationsCount,
+} from "@johnhenry/combinatorics";
+
+[...product([1, 2], [3, 4])];                          // [[1,3],[1,4],[2,3],[2,4]]
+[...permutations([1, 2, 3], 2)];                       // [[1,2],[1,3],[2,1],[2,3],[3,1],[3,2]]
+[...combinations("ABC", 2)];                           // [["A","B"],["A","C"],["B","C"]]
+[...combinationsWithReplacement([1, 2], 2)];           // [[1,1],[1,2],[2,2]]
+permutationsCount(5, 2);                               // 20n
+combinationsCount(5, 2);                               // 10n  (replaces binomial)
+```
+
+For valid input the enumerators agree item for item and in order. They differ in the cases
+below. Each cell was produced by running the call against `@johnhenry/math` 0.3.0 and against
+this package.
+
+| Case | `Combinatorics.*` in `@johnhenry/math` 0.3.0 | `@johnhenry/combinatorics` |
+|---|---|---|
+| `product(g, g)`, one generator object in both positions | `[]` (the second copy is already exhausted) | the full square: `[[1,1],[1,2],[2,1],[2,2]]` for `g` yielding 1, 2 |
+| Laziness of `product` | every input is drained before the first tuple: the first `next()` pulls all 1000 items of a 1000-item first input, and an infinite first input never yields | the first input is pulled one item at a time: the first `next()` pulls 1 item, and `product(naturals, [1, 2])` streams `[0,1], [0,2], [1,1]` |
+| Tuple typing | `Generator<T[]>`: every input must have the same element type, so `product([1], ["a"])` is a compile error | `Generator<[number, string]>` (mapped tuple, one entry per input) |
+| `permutations(x, r)` / `combinations(x, r)` with `r = 1.5` | `permutations` never finishes, `combinations` runs out of memory | `[]` |
+| `r = NaN` | `permutations` and `combinations` yield `[[]]` | `[]` |
+| `r = -1` | `permutations`, `combinations`: `[]`; `combinationsWithReplacement`: throws `RangeError: Invalid array length` | `[]` in all three |
+| `r = 1.5` for `combinationsWithReplacement` | throws `RangeError: Invalid array length` | `[]` |
+| `r = "2"` | `permutations` treats it as `2` | `[]` (`r` must be a `number`) |
+| `combinations(x, undefined)` | `[[]]` | `[]` (`undefined` is full length only for `permutations`) |
+| `r` above `2**32 - 1` | `permutations([1, 2, 3], 2 ** 32)` is `[]`; `combinationsWithReplacement([1, 2], 2 ** 32)` throws `RangeError: Invalid array length` | `[]` everywhere |
+| Non-iterable input (`null`, `5`, `{ length: 2 }`) | `TypeError` from the first `next()` (the call itself does not throw) | the same, with a different message: do not match on the message |
+| `permutationsCount(5, 1.5)` | throws `RangeError` (the argument cannot become a `BigInt`) | `0n` |
+| `permutationsCount(2.5)` | throws `RangeError` | `0n` |
+| `permutationsCount(5)` (no `r`) | throws `TypeError`: `r` is required | `120n`: `r` defaults to `n` |
+| `binomial(3, 1.5)` vs `combinationsCount(3, 1.5)` | throws `RangeError` | `0n` |
+| `r` above `n` or negative in the counts | `0n` | `0n` (the same) |
+
+Things to check when migrating: code that relied on `product(g, g)` being empty, code that
+catches a `RangeError` from a count to detect a bad argument (here the answer is `0n`), and
+type annotations that spelled out `T[]` for the tuples. The same in both: non-iterable inputs
+are a `TypeError`, and `r` greater than the input length (without replacement) is empty.
+
+The `@johnhenry/math` source in this repository already carries the same "invalid `r` yields
+nothing" rule for these four generators, but that change has not been released: with 0.3.0,
+the invalid-`r` rows above are what you get.
+
+## Related packages
+
+[`@johnhenry/iteration`](https://github.com/johnhenry/math/tree/main/packages/iteration) is the
+sibling package for one-shot iterator pipelines (slicing, windowing, zipping, tees, folds and
+async variants). Its argument checking is its own: the "invalid arguments yield nothing" rule
+of this package (empty sequence, `undefined`, `0n`) is not a family-wide convention, so read the
+README of the iteration version you install rather than assuming it carries over.
+
+## License
+
+MIT, see [LICENSE](./LICENSE).
 
 ## Non-goals
 
