@@ -167,38 +167,50 @@ export const closeAllSync = (entries: Iterable<{ it: Iterator<unknown>; done: bo
  * Resolve on a later macrotask, so timers and I/O callbacks that are due can
  * run. Uses `setImmediate` where present (Node, Bun, Deno), else a
  * `MessageChannel` round trip (browsers, workers), else `setTimeout(0)`.
+ * The host functions are captured once, at module load: a test framework that
+ * fakes the live globals (`setImmediate`, `setTimeout`) later must not be able
+ * to stall a pump that is only trying to give the event loop a turn.
  * `yieldOps.count` counts the yields (a test hook).
  */
 export const yieldOps = { count: 0 };
 type Channel = {
-  port1: { onmessage: (() => void) | null; unref?: () => void };
+  port1: { onmessage: (() => void) | null; ref?: () => void; unref?: () => void };
   port2: { postMessage(m: unknown): void };
 };
+type HostGlobals = {
+  setImmediate?: (cb: () => void) => unknown;
+  setTimeout?: (cb: () => void, ms: number) => unknown;
+  MessageChannel?: new () => Channel;
+};
+const host = globalThis as unknown as HostGlobals;
+const realSetImmediate = typeof host.setImmediate === "function" ? host.setImmediate.bind(globalThis) : undefined;
+const realSetTimeout = typeof host.setTimeout === "function" ? host.setTimeout.bind(globalThis) : undefined;
+const RealMessageChannel = typeof host.MessageChannel === "function" ? host.MessageChannel : undefined;
 let channel: Channel | undefined;
 const channelWaiters: Array<() => void> = [];
-export const yieldToMacrotask = (): Promise<void> => {
-  yieldOps.count++;
-  return new Promise<void>((resolve) => {
-    const g = globalThis as unknown as {
-      setImmediate?: (cb: () => void) => unknown;
-      MessageChannel?: new () => Channel;
-    };
-    if (typeof g.setImmediate === "function") {
-      g.setImmediate(resolve);
-    } else if (typeof g.MessageChannel === "function") {
+export const yieldToMacrotask = (): Promise<void> =>
+  new Promise<void>((resolve) => {
+    yieldOps.count++;
+    if (realSetImmediate) {
+      realSetImmediate(resolve);
+    } else if (RealMessageChannel) {
       if (!channel) {
-        channel = new g.MessageChannel();
-        channel.port1.onmessage = () => channelWaiters.shift()?.();
-        // Don't keep a Node-like host alive just for this port.
-        channel.port1.unref?.();
+        channel = new RealMessageChannel();
+        channel.port1.onmessage = () => {
+          channelWaiters.shift()?.();
+          // Idle: don't keep a Node-like host alive just for this port.
+          if (channelWaiters.length === 0) channel?.port1.unref?.();
+        };
       }
+      // While a yield is pending the port must stay referenced: an unref'd port
+      // with nothing else holding the loop would let the host exit (or hang) mid-yield.
+      channel.port1.ref?.();
       channelWaiters.push(resolve);
       channel.port2.postMessage(null);
     } else {
-      globalThis.setTimeout(resolve, 0);
+      (realSetTimeout ?? globalThis.setTimeout)(resolve, 0);
     }
   });
-};
 
 /**
  * Decides when an eager pump must give timers a turn. A pump over a source

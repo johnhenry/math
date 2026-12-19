@@ -160,7 +160,6 @@ test("a clock that supplies yield() owns the pump's yield", async () => {
 
 test("the pump does not need a declared `performance`", async () => {
   const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
-  // biome-ignore lint/performance/noDelete: the point is an undeclared global
   delete (globalThis as { performance?: unknown }).performance;
   try {
     assert.strictEqual(typeof performance, "undefined");
@@ -178,7 +177,9 @@ test("yieldToMacrotask resolves through a MessageChannel in a host without setIm
   const saved = g.setImmediate;
   g.setImmediate = undefined;
   try {
-    const fresh = (await import(`../src/internal.ts?no-set-immediate=${Date.now()}`)) as typeof import("../src/internal.ts");
+    const fresh = (await import(
+      `../src/internal.ts?no-set-immediate=${Date.now()}`
+    )) as typeof import("../src/internal.ts");
     const outcome = await Promise.race([
       fresh.yieldToMacrotask().then(() => "resolved"),
       new Promise((r) => realSetTimeout(() => r("PENDING"), 500)),

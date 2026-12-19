@@ -737,7 +737,11 @@ Eager pumps yield to the event loop: after a few hundred consecutive items
 (or about 8 ms of continuous work) a pump waits for a macrotask
 (`setImmediate`, else a `MessageChannel`, else `setTimeout(0)`). So a source
 that resolves on microtasks alone cannot starve timers, abort signals or I/O
-callbacks.
+callbacks. The host functions are captured when the package loads, so a test
+framework that fakes the global `setImmediate`/`setTimeout` afterwards (for
+example `mock.timers.enable()`) does not stall a pump. The `MessageChannel`
+port is kept referenced while a yield is pending (an unref'd port could let a
+host without `setImmediate` exit or hang mid-yield) and unref'd when idle.
 
 ### `mergeAsync`
 
@@ -856,6 +860,11 @@ error or consumer exit they clear their timer and close the source.
 defaults to `systemClock` (the host's timers and `performance.now()`). Pass
 your own to drive them from a test's fake clock or from a host scheduler;
 `now()` must share the time base of the delays given to `setTimeout`.
+`clock` may also carry an optional `yield(): Promise<void>`; the time pumps
+then use it instead of the real macrotask whenever they give timers a turn.
+This matters for hosts that inject a clock: with a virtual clock whose time only
+advances when told to, resolve `yield()` by advancing it, otherwise the pump
+needs a real macrotask every few hundred consecutive items.
 
 ### `debounceAsync`
 

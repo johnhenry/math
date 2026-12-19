@@ -34,6 +34,13 @@ export interface Clock {
   setTimeout(callback: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
   now(): number;
+  /**
+   * Optional. How the eager pumps give timers a turn after a few hundred consecutive items. When an
+   * injected clock supplies it the time operators use it; otherwise they use the host's real
+   * macrotask (captured at load, so it still works when a test framework fakes the global timers).
+   * A virtual clock should resolve it by advancing its own time, or the pump cannot make progress.
+   */
+  yield?(): Promise<void>;
 }
 
 export interface TimeOptions extends SignalOptions {
@@ -68,6 +75,7 @@ const timed = async function* <T>(
   iterable: AnyIterable<T>,
   { signal }: SignalOptions,
   now: () => number,
+  yieldTurn: () => Promise<void>,
   setup: (emit: (value: T) => void) => { onValue(value: T): void; onEnd(): void; dispose(): void },
 ): AsyncGenerator<T> {
   throwIfAborted(signal);
@@ -99,7 +107,7 @@ const timed = async function* <T>(
           return;
         }
         hooks.onValue(result.value);
-        if (slice.due()) await yieldToMacrotask();
+        if (slice.due()) await yieldTurn();
       }
     } catch (error) {
       hooks.dispose(); // drop a waiting value; stop the timer
@@ -154,6 +162,7 @@ export const debounceAsync = <T>(
     iterable,
     { signal },
     () => clock.now(),
+    () => (clock.yield ? clock.yield() : yieldToMacrotask()),
     (emit) => {
       let timer: unknown;
       let armed = false;
@@ -233,6 +242,7 @@ export const throttleAsync = <T>(
     iterable,
     { signal },
     () => clock.now(),
+    () => (clock.yield ? clock.yield() : yieldToMacrotask()),
     (emit) => {
       let timer: unknown;
       let open = false;

@@ -56,7 +56,8 @@ const isOptions = (value: unknown): boolean =>
  * `onValue` gets each value, `onEnd` runs once it ends, and an error fails
  * the whole combinator.
  */
-const now = (): number => (typeof performance?.now === "function" ? performance.now() : Date.now());
+const now = (): number =>
+  typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 
 const pump = async <T>(
   entry: Entry<T>,
