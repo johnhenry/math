@@ -212,6 +212,33 @@ for await (const item of transduceAsync(/*list of transducers*/)(/*some asynchro
 }
 ```
 
+### Stopping early: `HALT` and `HALT_AFTER`
+
+A step ends the stream in one of two ways:
+
+- Returning `HALT` means "stop now and discard what this step emitted".
+- Setting `buffer[HALT_AFTER] = true` on the buffer the step returns means
+  "emit everything in the buffer, then stop". The driver
+  (`transduceSync`, `transduceAsync`, `transducePush`) drains the buffer,
+  clears the mark and closes the source without pulling it again.
+
+`take(n)` uses `HALT_AFTER` on its nth item, so it pulls exactly `n` items
+from the source (`take(0)` pulls none), and `transducePush(...).halted` is
+`true` as soon as the nth item has been returned. Steps you write yourself
+need no change: push onto the buffer and return it, or return `HALT`, as
+before. A step that emits several items per input (like `interpose`) must
+not drop the mark when it appends after the inner step has set it.
+
+The mark that `take(0)` puts on the step function itself ("done before the
+first item") is forwarded by the built-in transducers only. A transducer you
+write that wraps `take(0)` (or any step that returns a new function) does not
+forward it: the source is then pulled once and the pipeline halts on that
+item, the same as `take` behaved before `HALT_AFTER`.
+
+`take(n)`, `drop(n)` and `group(n)` throw a `RangeError` when the size is not
+an integer `>= 0` (`group`: `>= 1`; `Infinity` is accepted by `take` and
+`drop` only). The error is thrown when the transducer is created.
+
 In addition, the library provides
 a number of built-in transducers
 that can be applied.

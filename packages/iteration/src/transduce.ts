@@ -1,5 +1,5 @@
 import { abortable, type SignalOptions } from "./abort.ts";
-import { HALT, type ReducerStep, reduceAsync, reduceSync, type Transducer } from "./iterator-tools.ts";
+import { HALT, HALT_AFTER, type ReducerStep, reduceAsync, reduceSync, type Transducer } from "./iterator-tools.ts";
 
 /**
  * The innermost reducer step ("emit"): pushes an emitted item onto the
@@ -98,8 +98,14 @@ export function transduceAsync(
   ...functions: Array<Transducer<any, any>>
 ): (itemCollection: AsyncIterable<unknown> | Iterable<unknown>, options?: SignalOptions) => AsyncGenerator<unknown>;
 export function transduceAsync(...functions: Array<Transducer<any, any>>) {
-  return (itemCollection: AsyncIterable<unknown> | Iterable<unknown>, { signal }: SignalOptions = {}) =>
-    reduceAsync(signal ? abortable(itemCollection, signal) : itemCollection, composeFunctions(...functions)(emit), []);
+  return (itemCollection: AsyncIterable<unknown> | Iterable<unknown>, { signal }: SignalOptions = {}) => {
+    const step = composeFunctions(...functions)(emit);
+    // A pipeline that is done before its first item (take(0)) pulls nothing, so there is
+    // nothing to abort; hand the source itself to reduceAsync, which closes it. Wrapping it
+    // in the (unstarted) abortable generator would leave it open.
+    const source = signal && !step[HALT_AFTER] ? abortable(itemCollection, signal) : itemCollection;
+    return reduceAsync(source, step, []);
+  };
 }
 
 /**
@@ -193,7 +199,7 @@ export interface PushTransducer<In, Out> {
    * its key (so an equal item passes once).
    */
   drop(predicate: (held: unknown) => boolean): number;
-  /** True once a transducer returned HALT (e.g. `take(n)` saw item n + 1). */
+  /** True once the pipeline has stopped: a transducer returned HALT, or `take(n)` emitted its nth item (the push that did returns its items; later pushes return `[]`). */
   readonly halted: boolean;
 }
 
@@ -206,7 +212,8 @@ export interface PushTransducer<In, Out> {
  * `step` and then calling `complete()` returns.
  *
  * Like transduceSync, the items emitted by the step that returns HALT are
- * discarded.
+ * discarded, while a step that marks the buffer HALT_AFTER (`take(n)` on its
+ * nth item) has its items returned and `halted` is true straight away.
  * @kind function
  * @name transducePush
  * @example
@@ -243,7 +250,8 @@ export function transducePush<A, B, C, D, E, F>(
 export function transducePush(...functions: Array<Transducer<any, any>>): PushTransducer<unknown, unknown>;
 export function transducePush(...functions: Array<Transducer<any, any>>): PushTransducer<unknown, unknown> {
   const step = composeFunctions(...functions)(emit);
-  let halted = false;
+  // A step carrying the mark is done before its first item (take(0)).
+  let halted = !!step[HALT_AFTER];
   let completed = false;
   return {
     step(value) {
@@ -253,12 +261,20 @@ export function transducePush(...functions: Array<Transducer<any, any>>): PushTr
         halted = true;
         return [];
       }
+      // HALT_AFTER: this push's emissions are returned, and nothing more is taken.
+      if ((out as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER]) {
+        delete (out as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER];
+        halted = true;
+      }
       return out;
     },
     complete() {
       if (completed) return [];
       completed = true;
-      return step.complete ? step.complete([]) : [];
+      if (!step.complete) return [];
+      const out = step.complete([]);
+      delete (out as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER];
+      return out;
     },
     held() {
       return step.held ? step.held() : [];
