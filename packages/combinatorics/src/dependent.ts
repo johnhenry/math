@@ -1,3 +1,5 @@
+import { assertIterable, closeAll } from "./internal.ts";
+
 /** Anything a maker may return: an array, a generator, a Set, or any other iterable (empty prunes the subtree). */
 type Next<Args extends unknown[], R> = (...prefix: Args) => Iterable<R>;
 
@@ -26,8 +28,17 @@ type Next<Args extends unknown[], R> = (...prefix: Args) => Iterable<R>;
  *   infinite). For independent infinite dimensions use a diagonal product instead.
  * - **Closing.** If the consumer stops early (`return()`, `break`) or throws, or a
  *   maker throws, every open iterator on the path is closed exactly once, deepest
- *   first. An iterator whose own `next()` threw is never closed, and one that ran
- *   to completion is not closed either.
+ *   first (an iterator that appears on the path more than once, for example a maker
+ *   that hands back the iterator it was given, is still closed only once). An
+ *   iterator whose own `next()` threw is never closed, and one that ran to
+ *   completion is not closed either. If a `return()` throws: an error already in
+ *   flight wins and the `return()` error is swallowed; on a plain early exit every
+ *   iterator is still closed and the first `return()` error (deepest first) is
+ *   rethrown.
+ * - **Cost.** Each maker receives the whole prefix as spread arguments, so a step
+ *   at depth `d` costs O(d) to build that call. Deep searches pay that per node;
+ *   it is accepted rather than avoided with a shared mutable prefix, which would
+ *   let a maker see (or corrupt) later state.
  * - **Non-iterables.** The first input and every maker result must be iterable;
  *   anything else (including `undefined` from a forgotten `return`) throws a
  *   `TypeError` from `next()`, after closing the open iterators.
@@ -75,13 +86,7 @@ export function* dependentProduct(
 
   const open = (level: number): Iterator<unknown> => {
     const iterable = level === 0 ? first : makers[level - 1](...prefix);
-    if (iterable == null || typeof iterable[Symbol.iterator] !== "function") {
-      throw new TypeError(
-        level === 0
-          ? "dependentProduct: first input must be iterable"
-          : `dependentProduct: maker ${level} must return an iterable`,
-      );
-    }
+    assertIterable(iterable, level === 0 ? "dependentProduct: first input" : `dependentProduct: maker ${level} result`);
     return iterable[Symbol.iterator]();
   };
 
@@ -110,24 +115,6 @@ export function* dependentProduct(
     failed = true;
     throw error;
   } finally {
-    closeAll(stack, failed);
+    closeAll(stack.reverse(), failed); // deepest first
   }
-}
-
-/** Close every open iterator, deepest first, each once. An error already in flight wins; otherwise the first close failure is thrown. */
-function closeAll(stack: Array<Iterator<unknown>>, failed: boolean): void {
-  let closeError: unknown;
-  let closeFailed = false;
-  while (stack.length > 0) {
-    const it = stack.pop() as Iterator<unknown>;
-    try {
-      it.return?.();
-    } catch (error) {
-      if (!closeFailed) {
-        closeFailed = true;
-        closeError = error;
-      }
-    }
-  }
-  if (closeFailed && !failed) throw closeError;
 }

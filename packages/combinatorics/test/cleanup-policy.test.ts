@@ -163,7 +163,11 @@ test("dependentProduct: a maker returning an iterator already on the stack close
 test("dependentProduct: the same iterator returned by the maker at two levels closes once", () => {
   const a = leaky("a");
   const b = leaky("b");
-  const g = dependentProduct(a.iterable, () => b.iterable, () => b.iterable);
+  const g = dependentProduct(
+    a.iterable,
+    () => b.iterable,
+    () => b.iterable,
+  );
   g.next();
   g.return(undefined);
   assert.deepStrictEqual([a.state.closed, b.state.closed], [1, 1]);

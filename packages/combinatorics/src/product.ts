@@ -1,4 +1,4 @@
-import { bufferByIdentity, toPool, validR } from "./internal.ts";
+import { assertIterable, bufferByIdentity, closeAll, toPool, validR } from "./internal.ts";
 
 /** Odometer over already-buffered pools. Last pool varies fastest. Iterative, fresh tuple per yield. */
 function* productOfPools<T>(pools: ReadonlyArray<ReadonlyArray<T>>): Generator<T[]> {
@@ -20,14 +20,6 @@ function* productOfPools<T>(pools: ReadonlyArray<ReadonlyArray<T>>): Generator<T
   }
 }
 
-/** Open an iterator over `input`, or throw a `TypeError` if it is not iterable. */
-function openIterator<T>(input: Iterable<T>, what: string): Iterator<T> {
-  if (input == null || typeof (input as Iterable<T>)[Symbol.iterator] !== "function") {
-    throw new TypeError(`${what} must be iterable`);
-  }
-  return input[Symbol.iterator]();
-}
-
 /**
  * Cartesian product of the inputs, in Python's `itertools.product` order: the
  * LAST input varies fastest.
@@ -46,16 +38,21 @@ function openIterator<T>(input: Iterable<T>, what: string): Iterator<T> {
  * - **Closing.** If the consumer stops early (`return()`, `break`) or throws, the
  *   first input's iterator is closed exactly once. An input whose own `next()`
  *   threw is never closed, and one that ran to completion is not closed either.
- * - **Identity sharing.** Each distinct input object is buffered once. Passing the
- *   same one-shot generator or iterator in several positions, as in
+ *   If its `return()` throws: an error already in flight wins and the `return()`
+ *   error is swallowed; on a plain early exit the `return()` error is rethrown.
+ * - **Identity sharing.** Keyed by the input OBJECT: each distinct input object is
+ *   buffered once (its `[Symbol.iterator]()` is called once). Passing the
+ *   same array, set, generator or iterator in several positions, as in
  *   `product(g, g)`, gives the same result as `product(arr, arr)` for
- *   `arr = [...g]`, rather than an empty second copy. If the first input's
+ *   `arr = [...g]`, rather than an empty second copy. Distinct objects are
+ *   distinct inputs even if they happen to wrap one iterator. If the first input's
  *   identity also appears in a later position it is buffered fully first, so that
  *   call is not lazy. (To get independent copies of a one-shot source, pass
  *   separate iterators.)
- * - **Non-iterables.** The first input must be iterable or a `TypeError` is thrown
- *   on the first `next()`; later inputs are buffered with `Array.from`, so
- *   `null`/`undefined` throw `TypeError` and array-likes are accepted.
+ * - **Non-iterables.** Every input must be iterable (strings are; numbers,
+ *   `null` and array-likes such as `{ length: 2 }` are not), or a `TypeError` is
+ *   thrown from the first `next()`. Later inputs are all checked before any of them
+ *   is drained.
  *
  * To enumerate several infinite inputs fairly, use a diagonal product; to make
  * later dimensions depend on earlier values, use {@link dependentProduct}.
@@ -82,9 +79,9 @@ export function* product<T extends unknown[]>(...inputs: { [K in keyof T]: Itera
   const k = later.length;
   const indices: number[] = new Array(k).fill(0);
 
-  const it: Iterator<unknown> =
-    firstBuffered !== undefined ? firstBuffered[Symbol.iterator]() : openIterator(first, "product: first input");
+  const it: Iterator<unknown> = firstBuffered !== undefined ? firstBuffered[Symbol.iterator]() : openFirst(first);
   let open = firstBuffered === undefined;
+  let failing = false;
   try {
     while (true) {
       let step: IteratorResult<unknown>;
@@ -114,9 +111,17 @@ export function* product<T extends unknown[]>(...inputs: { [K in keyof T]: Itera
         if (i < 0) break;
       }
     }
+  } catch (error) {
+    failing = true;
+    throw error;
   } finally {
-    if (open) it.return?.();
+    if (open) closeAll([it], failing);
   }
+}
+
+function openFirst(first: Iterable<unknown>): Iterator<unknown> {
+  assertIterable(first, "product: first input");
+  return first[Symbol.iterator]();
 }
 
 /**
