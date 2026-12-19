@@ -41,7 +41,7 @@ npm run docs       # generate the API reference into docs/api (TypeDoc)
 ```
 
 Continuous integration (`.github/workflows/ci.yml`) runs typecheck → lint →
-tests → build → dist smoke test → docs build on Node 22 and 24.
+tests → build → dist smoke test → docs build on Node 26 (the `engines.node` floor).
 
 **Documentation:**
 

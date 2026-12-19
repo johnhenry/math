@@ -25,7 +25,7 @@ published version range, not the workspace symlink build order:
 
 | Package | Role |
 | --- | --- |
-| [`packages/math`](packages/math) | The core: exact/symbolic mathematics, `Structure<T>` linear algebra, CAS, number theory, plotting geometry. Everything else in the family depends on it. |
+| [`packages/math`](packages/math) | The core: exact/symbolic mathematics, `Structure<T>` linear algebra, CAS, number theory, plotting geometry. Of the other packages only `math-prototype-patch` depends on it (`math-sample` has it as an optional peer). |
 | [`packages/iteration`](packages/iteration) | Sync + async iterator algebra. Independent of `packages/math` — no internal dependency either direction. |
 | [`packages/math-sample`](packages/math-sample) | DOM-free, Worker-safe 1D plot sampling (adaptive samplers, viewport, ticks, SVG paths). Core takes plain functions; `@johnhenry/math` is an optional peer used only by the `./expr` subpath. |
 | [`packages/math-prototype-patch`](packages/math-prototype-patch) | Opt-in `Number.prototype` patch; depends on `@johnhenry/math` (pinned `^0.0.x`, bump deliberately alongside a `math` release). |
@@ -59,7 +59,7 @@ This is the only way to catch "works on my checked-out tree" bugs (missing
   `0.0.1` doesn't fail to install; npm resolves two separate copies of
   `@johnhenry/math` (workspace symlink + a nested `node_modules` copy),
   and `instanceof` checks or CAS-object identity across the two silently
-  diverge. Bump the range in the same PR that bumps `math`'s version.
+  diverge. Bump the range in the same PR that bumps `math`'s version. (The range is `>=0.1.0` today, which stays satisfied by the workspace copy; the trap applies when a range is narrowed or its floor is not raised for a new `math` API.)
 - **README Node-version claims drift from `engines.node` independently.**
   The `## Philosophy` section once claimed "Node ≥22" after `engines.node`
   had already moved to `>=26.0.0` — nothing enforces that these two numbers

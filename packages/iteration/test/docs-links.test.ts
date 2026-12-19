@@ -47,3 +47,68 @@ test("docs do not name the removed combinatorics Async functions", () => {
   }
   assert.deepStrictEqual(bad, []);
 });
+
+// Regression: the docs index linked to anchors that did not exist, a docs page was a link to nowhere
+// (`[Array.prototype.map]()`), and nothing noticed.
+const slug = (heading: string): string =>
+  heading
+    .trim()
+    .toLowerCase()
+    .replace(/[`*~]/g, "")
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s/g, "-");
+
+const anchorsOf = (file: string): Set<string> => {
+  const seen: Record<string, number> = {};
+  const text = readFileSync(file, "utf8").replace(/```[\s\S]*?```/g, "");
+  const out = new Set<string>();
+  for (const line of text.split("\n")) {
+    if (!/^#{1,6} /.test(line)) continue;
+    const base = slug(line.replace(/^#+ /, ""));
+    const n = (seen[base] ?? -1) + 1;
+    seen[base] = n;
+    out.add(n ? `${base}-${n}` : base);
+  }
+  return out;
+};
+
+test("every relative link and #anchor in the readme and docs resolves, and no link is empty", () => {
+  const bad: string[] = [];
+  for (const file of files) {
+    const text = readFileSync(file, "utf8")
+      .replace(/```[\s\S]*?```/g, "")
+      .replace(/`[^`\n]*`/g, "");
+    const name = file.slice(root.length + 1);
+    if (/\]\(\)/.test(text)) bad.push(`${name}: empty link target`);
+    for (const m of text.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+      const href = m[1];
+      if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) continue;
+      const [path, anchor] = href.split("#");
+      const target = path ? join(dirname(file), decodeURIComponent(path)) : file;
+      let isFile = false;
+      try {
+        isFile = statSync(target).isFile();
+      } catch {
+        bad.push(`${name}: missing file ${href}`);
+        continue;
+      }
+      if (anchor && isFile && target.endsWith(".md") && !anchorsOf(target).has(anchor.toLowerCase())) {
+        bad.push(`${name}: missing anchor ${href}`);
+      }
+    }
+  }
+  assert.deepStrictEqual(bad, []);
+});
+
+test("docs that the documentation site imports do not start with a link back to the readme", () => {
+  // The site strips the first H1 of an imported page; a leading `[↑](...)` line would sit in front of it.
+  const bad = [
+    "docs/discussion/python-itertools.md",
+    "docs/installation-usage.md",
+    "docs/tutorial/tee.md",
+    "docs/reference.md",
+    "docs/migration/0.2.0.md",
+    "docs/discussion/vocabulary.md",
+  ].filter((f) => readFileSync(join(root, f), "utf8").startsWith("[↑]"));
+  assert.deepStrictEqual(bad, []);
+});
