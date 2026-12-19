@@ -13,12 +13,6 @@ export { Bivector4 } from "./Bivector4.ts";
 export { CellGraph, type CellRole, CircularDependencyError, structuralEqual } from "./CellGraph.ts";
 // Counting mathematics
 export { Combinatorics } from "./Combinatorics.ts";
-export {
-  combinations,
-  combinationsWithReplacement,
-  permutations,
-  product,
-} from "./CombinatoricsGenerators.ts";
 export * as ComplexMath from "./ComplexMath.ts";
 export { ComplexNumber } from "./ComplexNumber.ts";
 export { Cycle } from "./Cycle.ts";
