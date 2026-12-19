@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { asyncFrom, teeAsync, teeSync } from "../src/index.ts";
-import { collect, eventualEqual, flush } from "./helpers.ts";
+import { closable, closableAsync, closableAsyncGen, closableGen, collect, eventualEqual, flush } from "./helpers.ts";
 
 test("teeSync should produce results that mirror original", () => {
   const original = [1, 2, 3, 4, 5];
@@ -42,6 +42,8 @@ test("teeSync/teeAsync should support more than 2 outputs", async () => {
   await eventualEqual(ac!, original, "teeAsync 3-way: 3rd output");
 });
 
+// With a single branch, closing it is closing every branch, so the source closes (see the
+// reference-counting tests below for several branches).
 // Regression: neither generator called source.return() when a consumer
 // stopped iterating early (e.g. `break`), leaking the underlying
 // iterator/resource. A `for...of`/`for await...of` `break` calls the
@@ -221,4 +223,207 @@ test('teeAsync overflow "drop-oldest" and "error"', async () => {
   await a!.next();
   await assert.rejects(a!.next(), RangeError);
   assert.strictEqual((await b!.next()).value, 1);
+});
+
+// --- Reference counting: the source closes once, when every branch has closed (#138) ---
+
+const gen3 = () => closableGen(3);
+const gen3Async = () => closableAsyncGen(3);
+
+test("teeSync: closing one branch leaves the other whole; the source closes once after it finishes", () => {
+  const src = gen3();
+  const [a, b] = teeSync(2)(src);
+  a!.next();
+  a!.return(undefined);
+  assert.strictEqual(src.closed, 0, "one closed branch must not close the source");
+  assert.deepStrictEqual([...b!], [0, 1, 2]);
+  assert.strictEqual(src.closed, 1);
+});
+
+test("teeSync: closing all branches closes the source once, in any order", () => {
+  const src = closable();
+  const [a, b, c] = teeSync(3)(src);
+  a!.next();
+  b!.next();
+  b!.return(undefined);
+  a!.return(undefined);
+  assert.strictEqual(src.closed, 0);
+  c!.return(undefined); // never started
+  assert.strictEqual(src.closed, 1);
+  c!.return(undefined);
+  a!.return(undefined);
+  assert.strictEqual(src.closed, 1, "closing again must not close the source again");
+});
+
+test("teeSync: closing one branch of an infinite source does not stop the other", () => {
+  const src = closable();
+  const [a, b] = teeSync(2)(src);
+  for (const x of a!) if (x === 2) break;
+  const seen: number[] = [];
+  for (const x of b!) {
+    seen.push(x);
+    if (seen.length === 6) break;
+  }
+  assert.deepStrictEqual(seen, [0, 1, 2, 3, 4, 5]);
+  assert.strictEqual(src.closed, 1, "closed by the last branch's break");
+});
+
+test("teeSync: a source that threw is never closed", () => {
+  const src = closable(Number.POSITIVE_INFINITY, { throwAt: 1 });
+  const [a, b] = teeSync(2)(src);
+  assert.strictEqual(a!.next().value, 0);
+  assert.throws(() => a!.next(), { message: /./ });
+  assert.deepStrictEqual([...b!], [0]); // b drains its buffer; the finished source yields nothing more
+  assert.strictEqual(src.closed, 0);
+});
+
+test("teeSync: a source that ends by itself is not closed", () => {
+  const src = closable(2);
+  const [a, b] = teeSync(2)(src);
+  assert.deepStrictEqual([...a!], [0, 1]);
+  assert.deepStrictEqual([...b!], [0, 1]);
+  assert.strictEqual(src.closed, 0);
+});
+
+test("teeAsync: closing one branch leaves the other whole; the source closes once after it finishes", async () => {
+  const src = gen3Async();
+  const [a, b] = teeAsync(2)(src);
+  await a!.next();
+  await a!.return(undefined);
+  assert.strictEqual(src.closed, 0);
+  assert.deepStrictEqual(await collect(b!), [0, 1, 2]);
+  assert.strictEqual(src.closed, 1);
+});
+
+test("teeAsync: closing all branches closes the source once", async () => {
+  const src = closableAsync();
+  const [a, b, c] = teeAsync(3)(src);
+  await a!.next();
+  await b!.next();
+  await b!.return(undefined);
+  await a!.return(undefined);
+  assert.strictEqual(src.closed, 0);
+  await c!.return(undefined); // never started
+  assert.strictEqual(src.closed, 1);
+  await c!.return(undefined);
+  assert.strictEqual(src.closed, 1);
+});
+
+test("teeAsync: closing one branch of an infinite source does not stop the other", async () => {
+  const src = closableAsync();
+  const [a, b] = teeAsync(2)(src);
+  for await (const x of a!) if (x === 2) break;
+  const seen: number[] = [];
+  for await (const x of b!) {
+    seen.push(x);
+    if (seen.length === 6) break;
+  }
+  assert.deepStrictEqual(seen, [0, 1, 2, 3, 4, 5]);
+  assert.strictEqual(src.closed, 1);
+});
+
+test("teeAsync: a source that threw is never closed", async () => {
+  const src = closableAsync(Number.POSITIVE_INFINITY, { throwAt: 1 });
+  const [a, b] = teeAsync(2)(src);
+  assert.strictEqual((await a!.next()).value, 0);
+  await assert.rejects(a!.next(), { message: /./ });
+  await collect(b!).catch(() => {});
+  assert.strictEqual(src.closed, 0);
+});
+
+test("teeAsync accepts a sync iterable", async () => {
+  const [a, b] = teeAsync(2)([1, 2, 3]);
+  assert.deepStrictEqual(await collect(a!), [1, 2, 3]);
+  assert.deepStrictEqual(await collect(b!), [1, 2, 3]);
+
+  const src = closable();
+  const [c, d] = teeAsync(2)(src);
+  await c!.next();
+  await c!.return(undefined);
+  assert.strictEqual(src.closed, 0);
+  assert.strictEqual((await d!.next()).value, 0);
+  await d!.return(undefined);
+  assert.strictEqual(src.closed, 1);
+});
+
+test("teeAsync awaits promised values of a sync iterable", async () => {
+  const [a] = teeAsync(1)([Promise.resolve(1), 2]);
+  assert.deepStrictEqual(await collect(a!), [1, 2]);
+});
+
+// A closed branch stops holding items, so it can neither block nor overflow the others.
+test('bounded teeSync "error": a closed branch no longer triggers overflow', () => {
+  const open = teeSync(2, { limit: 2, overflow: "error" })(closable());
+  open[0]!.next();
+  open[0]!.next();
+  assert.throws(() => open[0]!.next(), RangeError); // control: b holds 2 unread
+
+  const src = closable();
+  const [a, b] = teeSync(2, { limit: 2, overflow: "error" })(src);
+  a!.next();
+  a!.next();
+  b!.return(undefined); // frees b's buffer
+  assert.deepStrictEqual([a!.next().value, a!.next().value], [2, 3]);
+  assert.strictEqual(src.closed, 0, "a is still open");
+  a!.return(undefined);
+  assert.strictEqual(src.closed, 1);
+});
+
+test('bounded teeSync "drop-oldest": a closed branch stops receiving, the other keeps going', () => {
+  const src = closable();
+  const [a, b] = teeSync(2, { limit: 2, overflow: "drop-oldest" })(src);
+  b!.next();
+  b!.return(undefined);
+  const seen: number[] = [];
+  for (const x of a!) {
+    seen.push(x);
+    if (seen.length === 5) break;
+  }
+  assert.deepStrictEqual(seen, [0, 1, 2, 3, 4]);
+  assert.strictEqual(src.closed, 1);
+});
+
+test('bounded teeAsync "wait": a closed branch is excluded from backpressure', async () => {
+  const src = closableAsync();
+  const [fast, slow] = teeAsync(2, { limit: 1, overflow: "wait" })(src);
+  assert.strictEqual((await fast!.next()).value, 0);
+  assert.strictEqual((await slow!.next()).value, 0);
+  assert.strictEqual((await fast!.next()).value, 1); // slow now holds 1 (== limit)
+  const pending = fast!.next();
+  await flush();
+  await slow!.return(undefined); // closed with an unread item: no longer blocks
+  assert.strictEqual((await pending).value, 2);
+  assert.strictEqual((await fast!.next()).value, 3);
+  assert.strictEqual(src.closed, 0);
+  await fast!.return(undefined);
+  assert.strictEqual(src.closed, 1);
+});
+
+test('bounded teeAsync "error": a closed branch no longer triggers overflow', async () => {
+  const [c] = teeAsync(2, { limit: 1, overflow: "error" })(closableAsync());
+  await c!.next();
+  await assert.rejects(c!.next(), RangeError); // control: the other branch holds 1 unread
+
+  const src = closableAsync();
+  const [a, b] = teeAsync(2, { limit: 1, overflow: "error" })(src);
+  await a!.next();
+  await b!.return(undefined);
+  assert.deepStrictEqual([(await a!.next()).value, (await a!.next()).value], [1, 2]);
+  assert.strictEqual(src.closed, 0);
+  await a!.return(undefined);
+  assert.strictEqual(src.closed, 1);
+});
+
+test('bounded teeAsync "drop-oldest": a closed branch stops receiving, the other keeps going', async () => {
+  const src = closableAsync();
+  const [a, b] = teeAsync(2, { limit: 2, overflow: "drop-oldest" })(src);
+  await b!.next();
+  await b!.return(undefined);
+  const seen: number[] = [];
+  for await (const x of a!) {
+    seen.push(x);
+    if (seen.length === 5) break;
+  }
+  assert.deepStrictEqual(seen, [0, 1, 2, 3, 4]);
+  assert.strictEqual(src.closed, 1);
 });

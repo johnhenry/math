@@ -412,6 +412,8 @@ Similar to #Array.reduce
 Create a function that tees a emitted items to n iterators
 Note: This may actually not work due to iterators being "pull" streams
 
+Closing one branch does not close the source; it is closed once every branch has closed.
+
 | Parameter | Type   | Description                |
 | :-------- | :----- | :------------------------- |
 | `num`     | number | number iterators to create |
@@ -953,6 +955,8 @@ Similar to #Array.reduce
 
 Create a function that tees a emitted items to n iterators
 Note: This may actually not work due to iterators being "pull" streams
+
+Closing one branch does not close the source; it is closed once every branch has closed.
 
 | Parameter | Type   | Description                |
 | :-------- | :----- | :------------------------- |
