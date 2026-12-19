@@ -4,18 +4,18 @@ import { test } from "node:test";
 import {
   cartesianPower,
   combinations,
-  diagonalProduct,
   type combinationsCount,
   type combinationsWithReplacementCount,
+  diagonalProduct,
   distinctCombinations,
   distinctPermutations,
-  type distinctPermutationsCount,
+  distinctPermutationsCount,
   nthCombination,
   nthCombinationWithReplacement,
   nthPermutation,
   nthProduct,
   permutations,
-  type permutationsCount,
+  permutationsCount,
   powerSet,
   type powerSetCount,
   product,
@@ -92,7 +92,17 @@ test("count and nth functions are typed", () => {
   assertType<Equal<ReturnType<typeof combinationsWithReplacementCount>, bigint>>();
   assertType<Equal<ReturnType<typeof powerSetCount>, bigint>>();
   assertType<Equal<ReturnType<typeof distinctPermutationsCount>, bigint>>();
-  // @ts-expect-error an input must be iterable
-  nthProduct([[1], 5], 0);
-  assert.ok(true);
+  assert.throws(
+    // @ts-expect-error an input must be iterable
+    () => nthProduct([[1], 5], 0),
+    TypeError,
+  );
+});
+
+test("permutations counts and random access accept the documented null r", () => {
+  assertType<Equal<ReturnType<typeof permutationsCount>, bigint>>();
+  assert.strictEqual(permutationsCount(3, null), 6n);
+  assert.deepStrictEqual(nthPermutation([1, 2, 3], 0, null), [1, 2, 3]);
+  assert.strictEqual(distinctPermutationsCount([1, 1, 2], null), 3n);
+  assert.strictEqual([...distinctPermutations([1, 1, 2], null)].length, 3);
 });

@@ -13,6 +13,7 @@ export {
   powerSetCount,
   productCount,
 } from "./count.ts";
+export { diagonalProduct } from "./diagonal.ts";
 export {
   distinctCombinations,
   distinctCombinationsCount,
@@ -25,7 +26,6 @@ export {
   nthPermutation,
   nthProduct,
 } from "./nth.ts";
-export { diagonalProduct } from "./diagonal.ts";
 export { permutations } from "./permutations.ts";
 export { nthPowerSet, powerSet } from "./powerset.ts";
 export { cartesianPower, permutationsWithReplacement, product } from "./product.ts";
