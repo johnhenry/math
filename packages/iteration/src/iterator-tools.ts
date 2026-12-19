@@ -330,6 +330,8 @@ export interface ZipOptions {
 
 type ZipSyncInputs<T extends readonly unknown[]> = { [K in keyof T]: Iterable<T[K]> };
 type ZipAsyncInputs<T extends readonly unknown[]> = { [K in keyof T]: AsyncIterable<T[K]> | Iterable<T[K]> };
+type ZipElement<I> = I extends Iterable<infer E> ? E : never;
+type ZipAsyncElement<I> = I extends AsyncIterable<infer E> ? E : I extends Iterable<infer E> ? E : never;
 type ZipSyncRecord<T> = { [K in keyof T]: Iterable<T[K]> };
 type ZipAsyncRecord<T> = { [K in keyof T]: AsyncIterable<T[K]> | Iterable<T[K]> };
 
@@ -344,6 +346,16 @@ export interface ZipSync {
     options?: { mode?: "shortest" | "strict"; padding?: Iterable<unknown> },
   ): Generator<T>;
   <T extends readonly unknown[]>(iterables: ZipSyncInputs<T>, options?: ZipOptions): Generator<readonly unknown[]>;
+  // Any other iterable of iterables (a Set, a generator): rows are arrays of the element type.
+  <I extends Iterable<unknown>, P = undefined>(
+    iterables: Iterable<I>,
+    options: { mode: "longest"; padding?: Iterable<P> },
+  ): Generator<Array<ZipElement<I> | P>>;
+  <I extends Iterable<unknown>>(
+    iterables: Iterable<I>,
+    options?: { mode?: "shortest" | "strict"; padding?: Iterable<unknown> },
+  ): Generator<Array<ZipElement<I>>>;
+  <I extends Iterable<unknown>>(iterables: Iterable<I>, options?: ZipOptions): Generator<readonly unknown[]>;
 }
 
 /** The call signatures of {@link zipAsync}. */
@@ -360,14 +372,39 @@ export interface ZipAsync {
     iterables: ZipAsyncInputs<T>,
     options?: ZipOptions,
   ): AsyncGenerator<readonly unknown[]>;
+  // Any other iterable of iterables (a Set, a generator): rows are arrays of the element type.
+  <I extends AsyncIterable<unknown> | Iterable<unknown>, P = undefined>(
+    iterables: Iterable<I>,
+    options: { mode: "longest"; padding?: Iterable<P> },
+  ): AsyncGenerator<Array<ZipAsyncElement<I> | P>>;
+  <I extends AsyncIterable<unknown> | Iterable<unknown>>(
+    iterables: Iterable<I>,
+    options?: { mode?: "shortest" | "strict"; padding?: Iterable<unknown> },
+  ): AsyncGenerator<Array<ZipAsyncElement<I>>>;
+  <I extends AsyncIterable<unknown> | Iterable<unknown>>(
+    iterables: Iterable<I>,
+    options?: ZipOptions,
+  ): AsyncGenerator<readonly unknown[]>;
 }
+
+/**
+ * What a `mode: "longest"` keyed zip yields: a key whose input ended gets its entry from
+ * `padding`, or `undefined` when `padding` has no (required) entry for it.
+ */
+type ZipKeyedLongest<T, Pad> = {
+  [K in keyof T]: K extends keyof Pad
+    ? {} extends Pick<Pad, K>
+      ? T[K] | Pad[K] | undefined
+      : T[K] | Pad[K]
+    : T[K] | undefined;
+};
 
 /** The call signatures of {@link zipKeyedSync}. */
 export interface ZipKeyedSync {
-  <T extends object, P = undefined>(
+  <T extends object, Pad extends { [K in keyof T]?: unknown } = {}>(
     iterables: ZipSyncRecord<T>,
-    options: { mode: "longest"; padding?: { [key: string]: P } },
-  ): Generator<{ [K in keyof T]: T[K] | P }>;
+    options: { mode: "longest"; padding?: Pad },
+  ): Generator<ZipKeyedLongest<T, Pad>>;
   <T extends object>(
     iterables: ZipSyncRecord<T>,
     options?: { mode?: "shortest" | "strict"; padding?: object },
@@ -380,10 +417,10 @@ export interface ZipKeyedSync {
 
 /** The call signatures of {@link zipKeyedAsync}. */
 export interface ZipKeyedAsync {
-  <T extends object, P = undefined>(
+  <T extends object, Pad extends { [K in keyof T]?: unknown } = {}>(
     iterables: ZipAsyncRecord<T>,
-    options: { mode: "longest"; padding?: { [key: string]: P } },
-  ): AsyncGenerator<{ [K in keyof T]: T[K] | P }>;
+    options: { mode: "longest"; padding?: Pad },
+  ): AsyncGenerator<ZipKeyedLongest<T, Pad>>;
   <T extends object>(
     iterables: ZipAsyncRecord<T>,
     options?: { mode?: "shortest" | "strict"; padding?: object },
@@ -410,9 +447,13 @@ export interface ZipKeyedAsync {
  * have different lengths. No inputs gives an empty zip. An input that throws
  * is not closed again; every other input is closed once, as it is when the
  * consumer exits early. An iterator passed twice is advanced once per
- * position, alternately.
+ * position, alternately, and gets `return()` once per position (twice) when the
+ * zip closes it, as the native `Iterator.zip` does; `roundRobin` and
+ * `interleave` close such an iterator once.
  *
- * The old positional call `zipSync(a, b)` throws a `TypeError` naming the new form.
+ * The old positional call `zipSync(a, b)` throws a `TypeError` naming the new form;
+ * the old one-argument call `zipSync(x)` is silently read as the new form when `x` is an
+ * iterable of iterables (see the readme).
  * @kind function
  * @name zipSync
  * @param iterables an iterable of iterables

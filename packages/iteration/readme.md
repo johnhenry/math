@@ -195,7 +195,9 @@ and `mode: "longest"` adds the padding type (`T[K] | P`; the padding type is
 `undefined` when there is none, and a padding iterable shorter than the input
 list also yields `undefined` for the rest, which the type does not show).
 Passing the same iterator twice advances it once per position, alternately,
-as the native method does. Strings are accepted as inputs (the native method
+as the native method does, and the zip calls its `return()` once per position
+(twice) when it closes the inputs, as the native method does; `roundRobin` and
+`interleave` close such an iterator once. Strings are accepted as inputs (the native method
 rejects them).
 
 `zipKeyedSync` / `zipKeyedAsync` take an object of iterables and yield
@@ -215,12 +217,25 @@ threw is not closed again. `zipAsync` does not take a `{ signal }`; wrap it in
 `abortable` for cancellation.
 
 **Migrating from the positional form.** `zipSync(a, b)` and `zipAsync(a, b)`
-became `zipSync([a, b])` and `zipAsync([a, b])`. The old call shape throws a
-`TypeError` that names the new form (at the call when the arguments show it,
-on the first `next()` at the latest). `zipLongestSync(fill, ...iterables)` and
+became `zipSync([a, b])` and `zipAsync([a, b])`. `zipLongestSync(fill, ...iterables)` and
 `zipLongestAsync` keep working as deprecated wrappers over
 `{ mode: "longest", padding }`; they now agree with `zipSync` that no inputs
 gives an empty zip.
+
+Which old calls fail, and which do not:
+
+- **Throw a `TypeError` that names the new form:** every call with two or more
+  arguments whose second argument is an iterable (arrays, strings, Sets, Maps,
+  generators, async iterables), so `zipSync(a, b)` and `zipAsync(a, b, c)` with
+  any kind of input; a first argument that is not an iterable (a string, a
+  number, `undefined`, so `zipSync()` too); and a one-argument call whose
+  elements are not iterable (`zipSync([1, 2, 3])`).
+- **Do not throw; they are read as the new form:** a one-argument call whose
+  argument is an iterable of iterables. The old `zipSync(["ab", "cd"])` gave
+  `[["ab"], ["cd"]]` (each item in a one-element tuple); it now gives
+  `[["a", "c"], ["b", "d"]]`, and `zipSync(arrayOfArrays)` now transposes it.
+  Search your code for one-argument `zipSync`/`zipAsync` calls when upgrading.
+- Calls that already used `zipLongest*` are unchanged.
 
 The library always runs its own implementation; it does not branch to a
 native `Iterator.zip`. The conformance test in `test/zip.test.ts` compares

@@ -20,7 +20,9 @@ zipSync([[1, 2, 3], ["a"]], { mode: "longest", padding: [0, 0] });
 - Types keep the tuple: `zipSync([[1, 2], ["a", "b"]])` yields `[number, string]`; `mode: "longest"` adds the padding type.
 - With no inputs the zip is empty. `zipSync()` used to be an endless stream of `[]`; `zipLongestSync(fill)` already was empty.
 - New `zipKeyedSync` / `zipKeyedAsync`: an object of iterables in, objects with the same keys out (null-prototype objects, like `Iterator.zipKeyed`); `padding` is an object.
-- The old positional call throws a `TypeError` that names the new form (`zipSync([a, b])`): at the call when the arguments show it, on the first `next()` at the latest. Nothing breaks silently.
+- The old positional call `zipSync(a, b)` (two or more arguments with an iterable second one), `zipSync()` and a non-iterable first argument throw a `TypeError` that names the new form (`zipSync([a, b])`). A one-argument call is not caught when its argument is an iterable of iterables: the old `zipSync(["ab", "cd"])` (`[["ab"], ["cd"]]`) now transposes to `[["a", "c"], ["b", "d"]]`, and `zipSync(arrayOfArrays)` transposes too. Search for one-argument calls when upgrading.
+- Types: any iterable of iterables is accepted (an array keeps the tuple; a `Set` or a generator gives `T[]` rows). `zipKeyedSync`/`zipKeyedAsync` with `mode: "longest"` type a key without a padding entry as `T[K] | undefined`.
+- An iterator passed twice gets `return()` once per position (twice) when the zip closes its inputs, as the native method does; `roundRobin` and `interleave` close it once.
 - `zipLongestSync(fill, ...iterables)` and `zipLongestAsync` keep their signature and are `@deprecated` thin wrappers over `{ mode: "longest", padding }`.
 - Closing and pull behavior are unchanged: an input that threw is never closed again, the rest are closed once on error or early exit, and `zipAsync` pulls every open input in parallel. `compressSync`/`compressAsync` use the new form internally.
 - Run on this library's own implementation in every engine; the conformance test compares with the native `Iterator.zip` when an engine has it.
