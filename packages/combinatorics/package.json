@@ -27,6 +27,22 @@
     "./combinations": {
       "types": "./dist/combinations.d.ts",
       "import": "./dist/combinations.js"
+    },
+    "./count": {
+      "types": "./dist/count.d.ts",
+      "import": "./dist/count.js"
+    },
+    "./nth": {
+      "types": "./dist/nth.d.ts",
+      "import": "./dist/nth.js"
+    },
+    "./powerset": {
+      "types": "./dist/powerset.d.ts",
+      "import": "./dist/powerset.js"
+    },
+    "./multiset": {
+      "types": "./dist/multiset.d.ts",
+      "import": "./dist/multiset.js"
     }
   },
   "sideEffects": false,

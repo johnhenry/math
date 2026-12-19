@@ -126,3 +126,75 @@ const pairs = diagonalProduct(naturals(), ["a", "b"]);   // Generator<[number, s
 `Combinatorics.*` statics in `@johnhenry/math` and are deprecated there; they move here.
 Differences: `product` is now typed as a tuple, and shares buffers for repeated one-shot
 inputs.
+
+## Counts and random access
+
+Every enumerator has an exact counting companion and a way to jump straight to the
+item at a given position. Motivation: scrub-safe access by index, e.g. an animation
+that shows "permutation k of n" for any frame of a parameter sweep, in any order,
+without enumerating from the start.
+
+```ts
+import { nthPermutation, nthProduct, permutationsCount, productCount } from "@johnhenry/combinatorics";
+
+permutationsCount(25);                       // 15511210043330985984000000n  (exact, a bigint)
+nthPermutation([..."ABCD"], 5);              // ["A","D","C","B"]
+nthPermutation(items25, permutationsCount(25) - 1n); // the reverse of items25
+nthProduct([[0, 1], ["a", "b", "c"]], 4);    // [1, "b"]   typed as [number, string] | undefined
+productCount(2, 3);                          // 6n
+```
+
+| Counts (all return `bigint`) | Matches |
+|---|---|
+| `productCount(...lengths)` | `product` over inputs of those lengths (`productCount()` is `1n`) |
+| `permutationsCount(n, r?)` | `permutations` of `n` items (`r` defaults to `n`) |
+| `combinationsCount(n, r)` | `combinations` |
+| `combinationsWithReplacementCount(n, r)` | `combinationsWithReplacement` |
+| `powerSetCount(n)` | `powerSet`: `2n ** n` |
+| `distinctPermutationsCount(input, r?)`, `distinctCombinationsCount(input, r)` | the multiset enumerators (take the items, not a length) |
+
+| Random access | Item at `index` of |
+|---|---|
+| `nthProduct(inputs, index)` | `product(...inputs)` |
+| `nthPermutation(input, index, r?)` | `permutations(input, r)` |
+| `nthCombination(input, index, r)` | `combinations(input, r)` |
+| `nthCombinationWithReplacement(input, index, r)` | `combinationsWithReplacement(input, r)` |
+| `nthPowerSet(input, index)` | `powerSet(input)` |
+
+Importable from the subpaths `/count`, `/nth`, `/powerset` and `/multiset` too.
+
+**Ordering guarantee.** `nthX(input, i)` is exactly the `i`-th item (from 0) that the
+matching enumerator yields, for every `i` below the count: lexicographic by position in the
+input, last position varying fastest. This is property-tested against the enumerators.
+
+**BigInt everywhere.** Indices and the `n`/length arguments are `bigint | number`; counts are
+always `bigint`, exact beyond 2^53. `nthPermutation` of 25 items at index `25n! - 1n` is the
+reverse; `nthProduct` over 40 dimensions of length 10 works at index `10n ** 40n - 1n`.
+`r` stays a plain `number` with the package rule (`2n` is not a valid `r`).
+
+**Out of range is `undefined`, not an error** (like `Array.prototype.at`). A negative,
+non-integer, `NaN`, infinite, non-numeric or too-large index returns `undefined`; so does an
+invalid `r` (the enumerator would yield nothing). Negative indices do **not** count from the
+end. The count functions return `0n` for invalid arguments, again consistent with "yields
+nothing".
+
+Each `nth*` call buffers its input, so pass an array when calling in a loop.
+
+## Power sets and multisets
+
+`powerSet(input)` yields every subset as a fresh array, ordered by size and then
+lexicographically by position (Python's `powerset` recipe): `[]`, `[1]`, `[2]`, `[3]`,
+`[1,2]`, `[1,3]`, `[2,3]`, `[1,2,3]`. `powerSet([])` is `[[]]`. Subsets are of positions.
+
+`distinctPermutations(input, r?)` and `distinctCombinations(input, r)` treat the input as a
+**multiset**: equal values collapse. `permutations([1, 1, 2])` still yields 6 (positional);
+`distinctPermutations([1, 1, 2])` yields 3. Order is lexicographic by the rank of each
+value's first appearance. **"Equal" means SameValueZero** (a `Map` key): `NaN` equals `NaN`,
+`+0` equals `-0`, objects are equal only by identity. It is not deep equality and not `===`.
+
+## Non-goals
+
+- No random sampling here (random permutation/combination by drawing an index); that comes in a
+  later release. Random access by index is the building block for it.
+- No `nth` for the multiset enumerators.
+- No negative (from-the-end) indices.
