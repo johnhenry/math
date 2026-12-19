@@ -24,7 +24,7 @@ published version range, not the workspace symlink build order:
 | [`packages/math`](packages/math) | The core: exact/symbolic mathematics, `Structure<T>` linear algebra, CAS, number theory, plotting geometry. Everything else in the family depends on it. |
 | [`packages/iteration`](packages/iteration) | Sync + async iterator algebra. Independent of `packages/math` — no internal dependency either direction. |
 | [`packages/math-sample`](packages/math-sample) | DOM-free, Worker-safe 1D plot sampling (adaptive samplers, viewport, ticks, SVG paths). Core takes plain functions; `@johnhenry/math` is an optional peer used only by the `./expr` subpath. |
-| [`packages/combinatorics`](packages/combinatorics) | Enumerating generators: `product` (tuple-typed), `cartesianPower`, `permutations`, `combinations`, `combinationsWithReplacement`. Zero runtime dependencies (`@johnhenry/math` is a devDependency for count-agreement tests only). Invalid `r` yields nothing. |
+| [`packages/combinatorics`](packages/combinatorics) | Enumerating generators and their counts: `product` (tuple-typed, lazy first input), `diagonalProduct` (fair over infinite inputs), `dependentProduct`, `cartesianPower`, `permutations`, `combinations`, `combinationsWithReplacement`, `powerSet`, multisets; exact `bigint` counts and `nth*` random access. Zero runtime dependencies (`@johnhenry/math` is a devDependency for count-agreement tests only). Invalid `r` yields nothing. |
 | [`packages/math-prototype-patch`](packages/math-prototype-patch) | Opt-in `Number.prototype` patch; depends on `@johnhenry/math` (pinned `^0.0.x`, bump deliberately alongside a `math` release). |
 
 ## The verification loop (before every push)

@@ -1,5 +1,5 @@
 // Lazy first dimension in `product`, and `dependentProduct` with pruning.
-// Run from the repo root: npm run build && node packages/combinatorics/examples/lazy-and-dependent.mjs
+// Run: npm install && npm run build && node examples/08-lazy-and-dependent.mjs
 import { dependentProduct, product } from "@johnhenry/combinatorics";
 
 function* naturals() {

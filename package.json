@@ -21,6 +21,7 @@
     "example:05": "node examples/05-prototype-patch.mjs",
     "example:06": "node examples/06-plot-sampling.mjs",
     "example:07": "node examples/07-combinatorics.mjs",
+    "example:08": "node examples/08-lazy-and-dependent.mjs",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "check": "biome check .",

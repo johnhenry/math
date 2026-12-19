@@ -1,81 +1,112 @@
 # @johnhenry/combinatorics
 
-Enumerate Cartesian products, permutations and combinations (with and without
-replacement) as plain generators, in Python `itertools` order. Pure ESM, zero
-runtime dependencies, `product` is typed as a tuple.
+Enumerate, count and index Cartesian products, permutations and combinations (with and
+without replacement), power sets and multisets as plain generators, in Python `itertools`
+order. Pure ESM, zero runtime dependencies, `product` is typed as a tuple.
 
 ```bash
 npm install @johnhenry/combinatorics
 ```
 
 ```ts
-import { product, diagonalProduct, permutations, combinations, combinationsWithReplacement, cartesianPower } from "@johnhenry/combinatorics";
+import {
+  product, diagonalProduct, permutations, combinations,
+  combinationsWithReplacement, cartesianPower, nthPermutation, permutationsCount,
+} from "@johnhenry/combinatorics";
 
-[...product([1, 2], ["a", "b"])];          // [[1,"a"],[1,"b"],[2,"a"],[2,"b"]]   Generator<[number, string]>
-[...permutations([1, 2, 3], 2)];           // [[1,2],[1,3],[2,1],[2,3],[3,1],[3,2]]
-[...combinations("ABC", 2)];               // [["A","B"],["A","C"],["B","C"]]
+[...product([1, 2], ["a", "b"])];            // [[1,"a"],[1,"b"],[2,"a"],[2,"b"]]   Generator<[number, string]>
+[...permutations([1, 2, 3], 2)];             // [[1,2],[1,3],[2,1],[2,3],[3,1],[3,2]]
+[...combinations("ABC", 2)];                 // [["A","B"],["A","C"],["B","C"]]
 [...combinationsWithReplacement([1, 2], 2)]; // [[1,1],[1,2],[2,2]]
-[...cartesianPower([0, 1], 3)];            // all 8 bit triples
+[...cartesianPower([0, 1], 3)];              // all 8 bit triples
 
 function* naturals() { for (let i = 0; ; i++) yield i; }
 for (const [a, b] of diagonalProduct(naturals(), naturals())) { /* [0,0], [0,1], [1,0], [0,2], [1,1], [2,0], ... */ }
-```
 
-The counting counterparts (`Combinatorics.binomial`, `permutationsCount`, ...) live in
-[`@johnhenry/math`](../math); this package is the enumerating half.
+permutationsCount(25);                       // 15511210043330985984000000n  (exact bigint)
+nthPermutation([..."ABCD"], 5);              // ["A","D","C","B"]  (the 6th, found without enumerating)
+```
 
 ## API
 
 | Function | Yields | Notes |
 |---|---|---|
-| `product(...inputs)` | `T[]` tuples, last input varies fastest | `Generator<[A, B, ...]>`: each input's element type is a tuple slot. Zero inputs: one empty tuple. Any empty input: nothing. The first input is lazy, later inputs are buffered (see below) |
+| `product(...inputs)` | tuples, last input varies fastest | `Generator<[A, B, ...]>`. Zero inputs: one empty tuple. Any empty input: nothing. The first input is lazy, later inputs are buffered |
 | `dependentProduct(first, ...makers)` | tuples whose later dimensions are built from the earlier values | Depth first, lazy at every level, prunes on empty. Typed for 1 to 6 dimensions |
+| `diagonalProduct(...inputs)` | the tuples of `product`, by increasing index sum | Fair: works with infinite inputs. `Generator<[A, B, ...]>` |
 | `cartesianPower(input, n)` | all `n`-tuples from `input` with replacement | `n = 0`: one empty tuple. Replaces Python's `product(x, repeat=n)` |
 | `permutationsWithReplacement` | | Documented alias of `cartesianPower` |
-| `diagonalProduct(...inputs)` | the same tuples as `product`, by increasing index sum | Works with infinite inputs. `Generator<[A, B, ...]>`. See "Fair (diagonal) product" |
 | `permutations(input, r?)` | `r`-length ordered selections, no replacement | `r` defaults to the input length (`undefined`/`null`) |
 | `combinations(input, r)` | `r`-length selections in input order, no replacement | |
 | `combinationsWithReplacement(input, r)` | `r`-length selections in input order, with replacement | `r` may exceed the input length |
+| `powerSet(input)` | every subset, by size then position | |
+| `distinctPermutations(input, r?)`, `distinctCombinations(input, r)` | multiset versions: equal values collapse | See "Power sets and multisets" |
 
-Each is also importable from a subpath: `@johnhenry/combinatorics/product`,
-`/diagonal`, `/permutations`, `/combinations`.
-`/permutations`, `/combinations`, `/dependent`.
+Counts (exact `bigint`) and random access by index are covered in "Counts and random
+access" below. Every function is also importable from a subpath:
+`@johnhenry/combinatorics/product`, `/diagonal`, `/dependent`, `/permutations`,
+`/combinations`, `/count`, `/nth`, `/powerset` and `/multiset`.
 
 Positions are what is chosen, not values: `permutations([1, 1])` yields `[1, 1]` twice,
-as Python does. Every yielded tuple is a fresh array you may mutate. All algorithms are
+as Python does. Every yielded tuple is a fresh array you may mutate. All enumerators are
 iterative (no recursion limit).
 
-## Semantics worth knowing
+## Rules every function shares
 
-**Buffering (`permutations`, `combinations`, `cartesianPower`).** Every input is drained
-completely before the first result is produced (CPython does the same). Nothing runs until
-the first `next()`. Consequences: an infinite input never returns; a finite input iterator
-is exhausted, never left open; if an input's iteration throws, that error propagates from the
-first `next()` and nothing is yielded. Memory is bounded by the input sizes, not by the
+**Invalid `r` (and `n`) yields nothing.** `r` is valid only if it is a `number`, an
+integer, `>= 0` and at most `2**32 - 1` (`-0` counts as 0). Anything else (`-1`, `1.5`,
+`NaN`, `Infinity`, `"2"`, `2n`, `undefined` where `r` is required) yields an empty
+sequence: it never throws and never loops. `permutations` alone treats `undefined`/`null` as
+"full length". For `permutations` and `combinations`, `r` greater than the input length is
+also empty. The upper limit is practical: a tuple longer than an array can be cannot be
+built, so a larger `r` is answered with nothing rather than a throw, and an empty input with
+`r > 0` is answered at once whatever `r` is (`cartesianPower([], 1e8)` is instant). This
+differs on purpose from Python, which raises for a negative `r`: there are no objects of that
+size, so the enumerator answers "none".
+
+**Inputs must be iterable.** A string, array, set, generator or any object with
+`[Symbol.iterator]` is fine. A number, `null`, `undefined` or an array-like such as
+`{ length: 2 }` throws a `TypeError` from the first `next()`, in every function and at every
+position (later inputs of `product` are all checked before any is drained). Nothing runs
+until the first `next()`.
+
+**Identity is keyed by the input object.** Everywhere an input can be passed twice
+(`product`, `diagonalProduct`, `nthProduct`), an input object is opened once (its
+`[Symbol.iterator]()` is called once) and shares one buffer across positions. So
+`product(g, g)` with one generator in both positions equals `product(arr, arr)` for
+`arr = [...g]`, instead of an exhausted empty second copy, and a re-iterable passed twice is
+read once. Distinct objects are distinct inputs, even if they wrap one iterator (that
+iterator is still closed once). To get independent copies of a one-shot source, pass separate
+iterators.
+
+**Cleanup.** When a generator stops early (`return()`, `break`) or fails, every source it has
+open is closed exactly once (an iterator that appears more than once is still closed once).
+A source whose own `next()` threw is never closed, and one that ran to its end is not closed
+either. If a source's `return()` throws: an error already in flight wins and the `return()`
+error is swallowed; on a plain early exit every source is still closed, then the first
+`return()` error, in closing order, is rethrown. Closing order: `diagonalProduct` leftmost
+first, `dependentProduct` deepest first, `product` has only its first input to close.
+
+## Buffering and laziness
+
+**`permutations`, `combinations`, `cartesianPower`** drain their input completely before the
+first result (CPython does the same). An infinite input never returns; a finite input
+iterator is exhausted, never left open; if its iteration throws, that error propagates from
+the first `next()` and nothing is yielded. Memory is bounded by the input sizes, not by the
 number of results.
 
 **`product` is lazy in its first input** (as Rust's `cartesian_product`). The first input is
 consumed one element at a time, so `product(naturals, [1, 2])` streams `[0,1], [0,2],
 [1,1], [1,2], [2,1], ...`. Every later input is buffered completely, once, before the first
-tuple. Order is unchanged: the last input varies fastest.
+tuple. Order is Python's: the last input varies fastest.
 
-- The later inputs are buffered first. If any of them is empty, or throws while buffering,
-  the first input is never opened (and so never needs closing).
-- Early exit (`return()`, `break`) or a consumer error closes the first input's iterator
-  exactly once. An input whose own `next()` threw is never closed, and one that ran to the
-  end is not closed either.
+- The later inputs are buffered first. If any is empty, or throws while buffering, the first
+  input is never opened (and so never needs closing).
 - One input: one-element tuples stream lazily. Zero inputs: one empty tuple.
+- If the first input's object also appears in a later position it is buffered fully first,
+  so that call is not lazy.
 - Only the first input is lazy. An infinite later input never finishes buffering, and a
-  product of several infinite inputs is not fair here: use a diagonal order for that.
-- **Change from 0.0.x:** the first input is no longer exhausted before the first yield.
-
-**Identity sharing in `product`.** Each distinct input *object* is buffered once. So
-`product(g, g)` with the same one-shot generator or iterator in both positions equals
-`product(arr, arr)` for `arr = [...g]`, instead of silently producing nothing because the
-second copy is already exhausted. To get independent copies of a one-shot source, pass
-separate iterators. Arrays and other re-iterables are unaffected (they give the same
-result either way). If the first input's identity also appears in a later position it is
-buffered fully first, so that call is not lazy.
+  product of several infinite inputs is not fair: use `diagonalProduct`.
 
 **`dependentProduct(first, ...makers)`** generates later dimensions from earlier values.
 Each maker receives every value chosen so far as spread arguments and returns an iterable
@@ -96,42 +127,27 @@ const sizes = { red: ["S", "M"], blue: ["L"], green: [] };
 
 - **Pruning.** A maker returning an empty iterable cuts that whole subtree, so backtracking
   searches (N-queens style: each maker returns only the safe columns) never visit dead
-  branches. See `examples/lazy-and-dependent.mjs`.
+  branches. See `examples/08-lazy-and-dependent.mjs`.
 - **Depth first and lazy at every level.** Only the iterators on the current path are open;
-  nothing is buffered, makers run only when their prefix is reached, nothing runs until the
-  first `next()`. Iterative with an explicit stack, so depth is not limited by the call
-  stack. `dependentProduct(first)` with no makers yields one-element tuples. Each tuple is
-  a fresh array.
+  nothing is buffered, makers run only when their prefix is reached. Iterative with an
+  explicit stack, so depth is not limited by the call stack. `dependentProduct(first)` with
+  no makers yields one-element tuples.
+- **Cost.** Each maker receives the whole prefix as spread arguments, so a step at depth `d`
+  costs O(d) to build that call. Deep searches pay that per node; this is accepted rather
+  than hidden behind a shared mutable prefix.
 - **Infinite iterables.** Fine at any level if the consumer takes a bounded prefix, but the
   search is depth first and not fair: an infinite level starves every later value of the
-  levels above it (the first dimension never advances while a deeper level is infinite). For
-  independent infinite dimensions use a diagonal product.
-- **Closing.** Early exit, a consumer error or a throwing maker closes every open iterator
-  on the path exactly once, deepest first, then propagates. An iterator whose own `next()`
-  threw is never closed; one that ran to the end is not closed either.
-- **Non-iterables.** The first input and each maker result must be iterable. Anything else
+  levels above it. For independent infinite dimensions use `diagonalProduct`.
+- **Non-iterables.** The first input and each maker result must be iterable; anything else
   (for instance `undefined` from a maker that forgot to `return`) throws a `TypeError` from
-  `next()` after closing the open iterators. `product` follows the same rule for its first
-  input; its later inputs go through `Array.from`, so `null` and `undefined` throw a
-  `TypeError` and array-likes are accepted.
+  `next()` after closing the open iterators.
 - Typed overloads give precise tuples for 1 to 6 dimensions (each maker's parameters are the
   earlier element types); more dimensions fall back to `Generator<unknown[]>`.
 
-**Invalid `r` (and `n`) yields nothing.** `r` is valid only if it is a `number`, an
-integer and `>= 0` (`-0` counts as 0). Anything else (`-1`, `1.5`, `NaN`, `Infinity`,
-`"2"`, `2n`, `undefined` where `r` is required) yields an empty sequence: it never throws
-and never loops. `permutations` alone treats `undefined`/`null` as "full length". For
-`permutations` and `combinations`, `r` greater than the input length is also empty.
-This differs on purpose from Python (which raises for a negative `r`) and from
-`Combinatorics.binomial(3, 1.5)` in `@johnhenry/math` (which throws a `RangeError`): there
-are no objects of that size, so the enumerator answers "none", while a counting function
-treats a bad argument as a programmer error. The integer cases agree
-(`binomial(3, -1)` and `binomial(3, 5)` are both `0n`).
-
 ## Fair (diagonal) product
 
-`product` drains every input first, so it never returns on an infinite one, and it
-reaches the first tuple of the last input only after the whole of the others. `diagonalProduct`
+`product` never reaches the later tuples of an infinite first input's neighbours, and with
+several infinite inputs it never gets past the first value of all but one. `diagonalProduct`
 enumerates by increasing **index sum** instead (shells: `[0,0]`; `[0,1]`, `[1,0]`;
 `[0,2]`, `[1,1]`, `[2,0]`; ...), pulling lazily.
 
@@ -146,101 +162,69 @@ const pairs = diagonalProduct(naturals(), ["a", "b"]);   // Generator<[number, s
 - **Fairness guarantee.** A tuple whose indices sum to `s` is yielded no later than
   position `C(s + n, n) - 1` (zero-based; `n` is the number of inputs), whatever the
   input sizes. Every tuple of a shell appears before any tuple of a later shell.
-- **Order within a shell is unspecified.** Only the shell order is part of the
-  contract; do not depend on which tuple of a shell comes first.
+- **Order within a shell is unspecified.** Only the shell order is part of the contract.
 - **Cache size.** Only values that can still be reached are kept (a sliding window per
   input). With `n` infinite inputs, after `N` tuples each input holds about
   `(n! * N)^(1/n)` values: `sqrt(2N)` for two (about 2,000 values after 2 million tuples),
   about 230 for three. A finite input next to an infinite one keeps the infinite one's
-  cache tiny (`[0, 1]` beside the naturals pulls each natural once and keeps a handful).
-  Finite inputs are bounded by their length.
-- **Empty inputs.** No inputs: one empty tuple. Any empty input: nothing, and it
-  terminates even beside infinite inputs. Emptiness is confirmed by pulling the first
-  element of each distinct input, left to right, stopping at the first empty one.
-- **Same iterator in several positions (tee).** Inputs are keyed by their iterator
-  (`input[Symbol.iterator]()`). The same generator or iterator object in several
-  positions shares one cache: `diagonalProduct(g, g)` is the product of `g`'s sequence
-  with itself, never an interleaved garble. Arrays and other re-iterables give an
-  independent iterator per position.
-- **Cleanup.** On early exit (`return()`, `break`) or an error, every input still open is
-  closed exactly once. An input whose own `next()` threw is not closed, and neither is
-  one that ran to its end. If a later `[Symbol.iterator]()` call throws, the ones already
-  opened are closed. A non-iterable input throws a `TypeError` from the first `next()`.
-- **Iterative.** Recursion depth never depends on the data.
-
-## Non-goals (for now)
-
-- **No fairness over infinite inputs.** `product` streams its first input only, and
-  `dependentProduct` is depth first. A fair (diagonal-order) product for several infinite
-  inputs is planned, not built.
-- **No async variants.** Planned; sync iterables only today.
-- **`diagonalProduct`: no order within a shell, and no "box shell" order.** Shells are
-  index sums only (the tuple bound above is `C(s + n, n) - 1`). An order by maximum
-  index (`max(i, j)`), which would bound by `(m + 1)^n` and cache about `N^(1/n)`, is not
-  offered; it could be added later as an option.
-- `product` itself stays Python's order and stays eager: it is not lazy over infinite inputs.
-- No `{ repeat }` options bag: it would be ambiguous with the variadic inputs of `product`,
-  hence `cartesianPower`.
-
-## Migrating from `@johnhenry/math`
-
-`product`, `permutations`, `combinations` and `combinationsWithReplacement` were
-`Combinatorics.*` statics in `@johnhenry/math` and are deprecated there; they move here.
-Differences: `product` is now typed as a tuple, and shares buffers for repeated one-shot
-inputs.
+  cache tiny. Finite inputs are bounded by their length.
+- **Empty inputs.** No inputs: one empty tuple. Any empty input: nothing, and it terminates
+  even beside infinite inputs. Emptiness is confirmed by pulling the first element of each
+  distinct input, left to right, stopping at the first empty one.
+- **The same input object in several positions** shares one cache (tee semantics), per the
+  identity rule above: `diagonalProduct(g, g)` is the product of `g`'s sequence with itself.
 
 ## Counts and random access
 
-Every enumerator has an exact counting companion and a way to jump straight to the
-item at a given position. Motivation: scrub-safe access by index, e.g. an animation
-that shows "permutation k of n" for any frame of a parameter sweep, in any order,
-without enumerating from the start.
+Most enumerators have an exact counting companion and a way to jump straight to the item at
+a given position. Motivation: scrub-safe access by index, e.g. an animation that shows
+"permutation k of n" for any frame of a parameter sweep, in any order, without enumerating
+from the start.
+
+| Enumerator | Count | Item at an index |
+|---|---|---|
+| `product` (and `cartesianPower`, `diagonalProduct`: same set) | `productCount(...lengths)` | `nthProduct(inputs, index)` (`product` order only) |
+| `permutations` | `permutationsCount(n, r?)` | `nthPermutation(input, index, r?)` |
+| `combinations` | `combinationsCount(n, r)` | `nthCombination(input, index, r)` |
+| `combinationsWithReplacement` | `combinationsWithReplacementCount(n, r)` | `nthCombinationWithReplacement(input, index, r)` |
+| `powerSet` | `powerSetCount(n)` | `nthPowerSet(input, index)` |
+| `distinctPermutations`, `distinctCombinations` | `distinctPermutationsCount(input, r?)`, `distinctCombinationsCount(input, r)` (take the items, not a length) | none |
+| `dependentProduct` | none (the size depends on the makers) | none |
 
 ```ts
-import { nthPermutation, nthProduct, permutationsCount, productCount } from "@johnhenry/combinatorics";
+import { nthProduct, productCount } from "@johnhenry/combinatorics";
 
-permutationsCount(25);                       // 15511210043330985984000000n  (exact, a bigint)
-nthPermutation([..."ABCD"], 5);              // ["A","D","C","B"]
-nthPermutation(items25, permutationsCount(25) - 1n); // the reverse of items25
 nthProduct([[0, 1], ["a", "b", "c"]], 4);    // [1, "b"]   typed as [number, string] | undefined
 productCount(2, 3);                          // 6n
 ```
-
-| Counts (all return `bigint`) | Matches |
-|---|---|
-| `productCount(...lengths)` | `product` over inputs of those lengths (`productCount()` is `1n`) |
-| `permutationsCount(n, r?)` | `permutations` of `n` items (`r` defaults to `n`) |
-| `combinationsCount(n, r)` | `combinations` |
-| `combinationsWithReplacementCount(n, r)` | `combinationsWithReplacement` |
-| `powerSetCount(n)` | `powerSet`: `2n ** n` |
-| `distinctPermutationsCount(input, r?)`, `distinctCombinationsCount(input, r)` | the multiset enumerators (take the items, not a length) |
-
-| Random access | Item at `index` of |
-|---|---|
-| `nthProduct(inputs, index)` | `product(...inputs)` |
-| `nthPermutation(input, index, r?)` | `permutations(input, r)` |
-| `nthCombination(input, index, r)` | `combinations(input, r)` |
-| `nthCombinationWithReplacement(input, index, r)` | `combinationsWithReplacement(input, r)` |
-| `nthPowerSet(input, index)` | `powerSet(input)` |
-
-Importable from the subpaths `/count`, `/nth`, `/powerset` and `/multiset` too.
 
 **Ordering guarantee.** `nthX(input, i)` is exactly the `i`-th item (from 0) that the
 matching enumerator yields, for every `i` below the count: lexicographic by position in the
 input, last position varying fastest. This is property-tested against the enumerators.
 
 **BigInt everywhere.** Indices and the `n`/length arguments are `bigint | number`; counts are
-always `bigint`, exact beyond 2^53. `nthPermutation` of 25 items at index `25n! - 1n` is the
-reverse; `nthProduct` over 40 dimensions of length 10 works at index `10n ** 40n - 1n`.
-`r` stays a plain `number` with the package rule (`2n` is not a valid `r`).
+always `bigint`, exact beyond 2^53. `nthProduct` over 40 dimensions of length 10 works at
+index `10n ** 40n - 1n`. `r` stays a plain `number` with the package rule (`2n` is not a
+valid `r`).
 
 **Out of range is `undefined`, not an error** (like `Array.prototype.at`). A negative,
 non-integer, `NaN`, infinite, non-numeric or too-large index returns `undefined`; so does an
-invalid `r` (the enumerator would yield nothing). Negative indices do **not** count from the
-end. The count functions return `0n` for invalid arguments, again consistent with "yields
-nothing".
+invalid `r`. Negative indices do **not** count from the end. The count functions return `0n`
+for invalid arguments, consistent with "yields nothing". The one count that can throw:
+`powerSetCount(n)` throws a `RangeError` when `2 ** n` is too large for a `bigint` (n beyond
+about 2^30); that size cannot be represented, so it is reported rather than disguised.
 
-Each `nth*` call buffers its input, so pass an array when calling in a loop.
+**Arguments are checked before the input is touched.** An invalid index or `r` returns
+`undefined` (or `0n`) without pulling one item from the input. Each `nth*` call buffers its
+input, so pass an array when calling in a loop.
+
+**Cost.** Binomials are updated incrementally, never recomputed, and big products use a
+balanced product tree, so the work is near-linear in the input size plus BigInt arithmetic on
+the index and counts, which grows with the size of the answer. On a typical machine,
+`nthCombination(range(4000), 0, 2000)` takes a few milliseconds,
+`nthPermutation(range(80000), 0)` a few tens, and `permutationsCount(80000)` (a number with
+about a million bits) a few hundred. `distinctPermutationsCount` is a multinomial for the
+default `r` and O(`r` x input size) BigInt operations for a shorter `r`.
 
 ## Power sets and multisets
 
@@ -253,12 +237,28 @@ lexicographically by position (Python's `powerset` recipe): `[]`, `[1]`, `[2]`, 
 `distinctPermutations([1, 1, 2])` yields 3. Order is lexicographic by the rank of each
 value's first appearance. **"Equal" means SameValueZero** (a `Map` key): `NaN` equals `NaN`,
 `+0` equals `-0`, objects are equal only by identity. It is not deep equality and not `===`.
+`distinctCombinations` is output-sensitive: it prunes branches that cannot be completed, so
+its work is proportional to the number of results (`distinctCombinations(range(60), 59)` is
+instant).
+
+## Relationship to `@johnhenry/math`
+
+`product`, `permutations`, `combinations` and `combinationsWithReplacement` also exist as
+`Combinatorics.*` statics in `@johnhenry/math`, where they are deprecated and will be
+removed. They follow the same invalid-`r` rule there. `@johnhenry/math`'s
+`Combinatorics.binomial` and friends are numeric counting functions for math code
+(`Combinatorics.binomial(3, 1.5)` throws a `RangeError`, where an enumerator answers
+"none"); the exact `bigint` counts above live in this package.
 
 ## Non-goals
 
-- No random sampling here (random permutation/combination by drawing an index); that comes in a
-  later release. Random access by index is the building block for it.
-- No `nth` for the multiset enumerators.
-- No negative (from-the-end) indices.
-Differences: `product` is now typed as a tuple, shares buffers for repeated one-shot
-inputs, and streams its first input lazily.
+- **No async variants.** Sync iterables only.
+- **`diagonalProduct` has no order within a shell and no "box shell" order.** Shells are
+  index sums only. An order by maximum index, which would bound by `(m + 1)^n` and cache
+  about `N^(1/n)`, is not offered; it could be added later as an option.
+- **No `{ repeat }` options bag**: it would be ambiguous with the variadic inputs of
+  `product`, hence `cartesianPower`.
+- **No random access for `diagonalProduct`, `dependentProduct` or the multiset enumerators.**
+- **No negative (from-the-end) indices.**
+- **No random sampling** (drawing a random permutation or combination). Random access by
+  index is the building block for it.

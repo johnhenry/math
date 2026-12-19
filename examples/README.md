@@ -20,6 +20,7 @@ npm run example:01        # or one at a time
 | `05-prototype-patch.mjs` | `@johnhenry/math-prototype-patch`: opt-in patch, collision error handling, reversibility |
 | `06-plot-sampling.mjs` | `@johnhenry/math-sample`: adaptive gap-aware sampling of `tan(x)`, discontinuity edges, viewport pan, nice ticks, SVG output |
 | `07-combinatorics.mjs` | `@johnhenry/combinatorics`: `product` (tuple-typed, one-shot sources shared), `cartesianPower`, permutations/combinations, counts checked against `Combinatorics`, invalid `r` yields nothing |
+| `08-lazy-and-dependent.mjs` | `@johnhenry/combinatorics`: `product` streaming an infinite first input, `dependentProduct` with pruning |
 
 The deeper source of truth is [`packages/math/docs/COOKBOOK.md`](../packages/math/docs/COOKBOOK.md)
 — every fenced block there runs as a test — and
