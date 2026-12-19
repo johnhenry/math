@@ -3,7 +3,7 @@
 // shipping a separate CJS build (see docs/discussion/python-itertools.md /
 // readme.md's "CommonJS / require()" section for the rationale), this
 // package relies on Node's native `require(esm)` support (stable/unflagged
-// since Node 22.12 -- see the `engines.node` floor in package.json). A
+// since Node 22.12; the `engines.node` floor in package.json is now >=26). A
 // future accidental top-level `await` or `import.meta` usage anywhere in
 // the module graph would silently break plain `require()` for CJS
 // consumers without touching any `import`-based test, so this script

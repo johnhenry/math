@@ -17,7 +17,7 @@ npm install @johnhenry/iteration
 ## Usage
 
 `@johnhenry/iteration` ships **ESM only** — compiled `.js` + `.d.ts` under `dist/`, no bundle,
-no UMD/IIFE build, no separate CJS build. Requires **Node 22.12+** (or an equivalent
+no UMD/IIFE build, no separate CJS build. Requires **Node 26+** (`engines.node` is `>=26.0.0`; or an equivalent
 Iterator-Helpers-capable engine).
 
 ### ESM (`import`)
@@ -31,7 +31,6 @@ Subpath exports are available for the individual namespaces:
 ```javascript
 import { takeWhileSync } from "@johnhenry/iteration/itertools";
 import { map, filter } from "@johnhenry/iteration/transducers";
-import { combinations } from "@johnhenry/iteration/combinatorics";
 import { someAsync } from "@johnhenry/iteration/consumers";
 ```
 
@@ -46,7 +45,7 @@ In a browser, import the same ESM files directly — there is no script-tag buil
 ### CommonJS (`require`)
 
 No CJS build is provided or needed. Node's native `require(esm)` support (stable and unflagged
-since **Node 22.12**, which is this package's floor) loads the same ESM files synchronously:
+since Node 22.12, well below this package's Node 26 floor) loads the same ESM files synchronously:
 
 ```javascript
 const { countSync, someAsync } = require("@johnhenry/iteration");

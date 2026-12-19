@@ -49,10 +49,10 @@ rather than because JavaScript needs it anymore.
 | `groupby` | `groupBySync` | `groupByAsync` | **diverges** — see below |
 | `pairwise` (3.10+) | `pairwiseSync` | `pairwiseAsync` | — |
 | `batched` (3.12+) | `group` (transducer) | `group` (via `transduceAsync`) | fixed-size chunking; pre-existing in this library under a different name, and distinct from `groupBySync`/`groupByAsync` below |
-| `product` | `product` | `productAsync` | **diverges** — see below |
-| `permutations` | `permutations` | `permutationsAsync` | same, `r` argument optional (defaults to full length) |
-| `combinations` | `combinations` | `combinationsAsync` | same |
-| `combinations_with_replacement` | `combinationsWithReplacement` | `combinationsWithReplacementAsync` | same |
+| `product` | — (moved: `Combinatorics.product` in `@johnhenry/math`) | — | sync only; buffers every input before yielding |
+| `permutations` | — (moved: `Combinatorics.permutations`) | — | `r` optional (defaults to full length) |
+| `combinations` | — (moved: `Combinatorics.combinations`) | — | — |
+| `combinations_with_replacement` | — (moved: `Combinatorics.combinationsWithReplacement`) | — | — |
 | `cycle` | `cycleSync` | `cycleAsync` | buffers a one-shot source (e.g. a generator) on first pass so it can be replayed |
 | `repeat` | `repeatSync` | `repeatAsync` | `times` optional, defaults to infinite |
 | `starmap` | `starmapSync` | `starmapAsync` | — |
@@ -90,19 +90,23 @@ not merge non-adjacent occurrences of the same key. Sort the input first
 (by the same key function) if you want every occurrence of a key merged
 into a single group.
 
-### Combinatorics `Async` variants are collect-then-compute, not streaming
+### Combinatorics lives in `@johnhenry/math`, not here
 
 `product`, `permutations`, `combinations`, and `combinationsWithReplacement`
-are inherently "materialize fully, then compute" algorithms — true in
-Python as well (CPython's own docs note that `product()` completely
-consumes its input iterables before producing any output). This library's
-`Async` variants (`productAsync`, `permutationsAsync`, `combinationsAsync`,
-`combinationsWithReplacementAsync`) reflect that honestly: they `await` full
-materialization of their async iterable source (reusing `exhaustAsync`),
-then run the ordinary synchronous combinatorial algorithm and yield through
-an async generator. There is no incremental/streaming combinatorial
-generation as new source items arrive — if the source is unbounded, these
-will never resolve.
+are no longer part of this package, and the `Async` variants were dropped.
+The synchronous enumerators are `Combinatorics.product`,
+`Combinatorics.permutations`, `Combinatorics.combinations`, and
+`Combinatorics.combinationsWithReplacement` in `@johnhenry/math`.
+
+They are inherently "materialize fully, then compute" algorithms, as in
+Python (CPython's own docs note that `product()` completely consumes its
+input iterables before producing any output), so they buffer their inputs
+before yielding anything and never resolve on an unbounded source. For an
+async source, collect it with `exhaustAsync` from this package and pass the
+array to the sync enumerator.
+
+A dedicated `@johnhenry/combinatorics` package is planned to take over
+enumeration. It does not exist yet.
 
 ### `quantify` avoids colliding with `count`, and `fold` avoids colliding with `reduce`
 
@@ -156,9 +160,8 @@ over time.
   (`takeWhileSync`/`takeWhileAsync`) rather than Python's single name — pick
   the one matching your iterable's kind (or check with `isIterator`/
   `isAsyncIterator`/`exhaustable` from the core exports).
-- **Argument order**: the `@johnhenry/iteration/itertools` and
-  `@johnhenry/iteration/combinatorics` functions take the predicate/function
-  first and the iterable(s) last, matching Python's `itertools` argument
+- **Argument order**: the `@johnhenry/iteration/itertools` functions take
+  the predicate/function first and the iterable(s) last, matching Python's `itertools` argument
   order (e.g. `takeWhileSync(predicate, iterable)`, `starmapSync(fn,
   iterableOfArgArrays)`), so a Python recipe should translate close to
   mechanically.
