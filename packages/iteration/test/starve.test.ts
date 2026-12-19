@@ -26,6 +26,8 @@ const micro = (n: number) => {
   return { state, iterable };
 };
 
+const realSetTimeout = globalThis.setTimeout;
+
 const N = 100_000;
 
 /** True once a 5 ms timer has fired; records how many pulls had happened. */
@@ -122,4 +124,67 @@ test("consumer exit after a yielded pump closes the source once", async () => {
   const src = micro(N);
   for await (const _ of throttleAsync(1, src.iterable)) break;
   assert.strictEqual(src.state.closed, 1);
+});
+
+// --- Review fixes: fake timers, injected clock yield, undeclared performance, no-setImmediate host ---
+
+test("pumps still finish under node:test fake timers (setImmediate is faked)", async (t) => {
+  t.mock.timers.enable({ apis: ["setImmediate", "setTimeout", "Date"] });
+  const { iterable } = micro(1000);
+  const out: number[] = [];
+  const done = (async () => {
+    for await (const v of debounceAsync(10, iterable)) out.push(v);
+    return "ended";
+  })();
+  const outcome = await Promise.race([done, new Promise((r) => realSetTimeout(() => r("PENDING"), 500))]);
+  assert.strictEqual(outcome, "ended");
+  assert.deepStrictEqual(out, [999]);
+});
+
+test("a clock that supplies yield() owns the pump's yield", async () => {
+  let yields = 0;
+  const clock = {
+    setTimeout: (cb: () => void, ms: number) => setTimeout(cb, ms),
+    clearTimeout: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    now: () => 0, // frozen: only the item count can make the pump yield
+    yield: () => {
+      yields++;
+      return Promise.resolve();
+    },
+  };
+  const { iterable } = micro(2000);
+  const out: number[] = [];
+  for await (const v of throttleAsync(10, iterable, { clock })) out.push(v);
+  assert.ok(yields >= 2, `the clock's yield was used (${yields} calls)`);
+});
+
+test("the pump does not need a declared `performance`", async () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  // biome-ignore lint/performance/noDelete: the point is an undeclared global
+  delete (globalThis as { performance?: unknown }).performance;
+  try {
+    assert.strictEqual(typeof performance, "undefined");
+    const { iterable } = micro(600);
+    const seen: number[] = [];
+    for await (const v of latestAsync(iterable)) seen.push(v);
+    assert.ok(seen.length >= 1);
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "performance", saved);
+  }
+});
+
+test("yieldToMacrotask resolves through a MessageChannel in a host without setImmediate", async () => {
+  const g = globalThis as { setImmediate?: unknown };
+  const saved = g.setImmediate;
+  g.setImmediate = undefined;
+  try {
+    const fresh = (await import(`../src/internal.ts?no-set-immediate=${Date.now()}`)) as typeof import("../src/internal.ts");
+    const outcome = await Promise.race([
+      fresh.yieldToMacrotask().then(() => "resolved"),
+      new Promise((r) => realSetTimeout(() => r("PENDING"), 500)),
+    ]);
+    assert.strictEqual(outcome, "resolved");
+  } finally {
+    g.setImmediate = saved;
+  }
 });
