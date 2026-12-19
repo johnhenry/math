@@ -893,25 +893,34 @@ boundaries, and a source error drops a trailing value still waiting.
 
 This library provides a number of iterator related utilities.
 
-### `isIterator` & `isAsyncIterator` & `exhaustable`
+### `isIterable` & `isAsyncIterable` & `exhaustable`
 
-Test of object is an iterator or asyncIterator, or either.
+Test whether a value is an iterable (has a callable `Symbol.iterator`), an
+async iterable (has a callable `Symbol.asyncIterator`), or either.
 
 ```javascript
-import { isIterator, isAsyncIterator, exhaustable } from "@johnhenry/iteration";
+import { isIterable, isAsyncIterable, exhaustable } from "@johnhenry/iteration";
 const iterator = (function* () {})();
 const asyncIterator = (async function* () {})();
 const block = {};
-console.log(isIterator(iterator)); // true
-console.log(isAsyncIterator(iterator)); // false
+console.log(isIterable(iterator)); // true
+console.log(isIterable([])); // true
+console.log(isIterable("abc")); // true
+console.log(isAsyncIterable(iterator)); // false
 console.log(exhaustable(iterator)); // true
-console.log(isIterator(asyncIterator)); // false
-console.log(isAsyncIterator(asyncIterator)); // true
+console.log(isIterable(asyncIterator)); // false
+console.log(isAsyncIterable(asyncIterator)); // true
 console.log(exhaustable(asyncIterator)); // true
-console.log(isIterator(block)); // false
-console.log(isAsyncIterator(block)); // false
+console.log(isIterable(block)); // false
+console.log(isIterable({ next() {} })); // false: a bare iterator is not iterable
+console.log(isAsyncIterable(block)); // false
 console.log(exhaustable(block)); // false
 ```
+
+`isIterator` and `isAsyncIterator` are deprecated aliases of `isIterable` and
+`isAsyncIterable`. Despite their names they always tested for iterables
+(`isIterator([])` is `true`, `isIterator({ next() {} })` is `false`), so the
+new names say what they do. The old names keep working.
 
 ### `exhaust` & `exhaustSync` & `exhaustAsync`
 
