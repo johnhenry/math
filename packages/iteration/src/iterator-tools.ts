@@ -117,14 +117,24 @@ export const reduceSync = function* <In, Out = unknown>(
       break;
     }
     init = next as unknown[];
-    while (init.length > 0) {
-      yield init.shift() as Out;
+    // Index drain (linear); finally trims exactly the consumed prefix, so an early
+    // return()/throw() leaves the same leftovers a shift() loop would.
+    let i = 0;
+    try {
+      while (i < init.length) yield init[i++] as Out;
+    } finally {
+      init.splice(0, i);
     }
   }
   if (step.complete) {
     init = step.complete(init);
-    while (init.length > 0) {
-      yield init.shift() as Out;
+    // Index drain (linear); finally trims exactly the consumed prefix, so an early
+    // return()/throw() leaves the same leftovers a shift() loop would.
+    let i = 0;
+    try {
+      while (i < init.length) yield init[i++] as Out;
+    } finally {
+      init.splice(0, i);
     }
   }
 };
@@ -155,14 +165,24 @@ export const reduceAsync = async function* <In, Out = unknown>(
       break;
     }
     init = next as unknown[];
-    while (init.length > 0) {
-      yield init.shift() as Out;
+    // Index drain (linear); finally trims exactly the consumed prefix, so an early
+    // return()/throw() leaves the same leftovers a shift() loop would.
+    let i = 0;
+    try {
+      while (i < init.length) yield init[i++] as Out;
+    } finally {
+      init.splice(0, i);
     }
   }
   if (step.complete) {
     init = step.complete(init);
-    while (init.length > 0) {
-      yield init.shift() as Out;
+    // Index drain (linear); finally trims exactly the consumed prefix, so an early
+    // return()/throw() leaves the same leftovers a shift() loop would.
+    let i = 0;
+    try {
+      while (i < init.length) yield init[i++] as Out;
+    } finally {
+      init.splice(0, i);
     }
   }
 };
