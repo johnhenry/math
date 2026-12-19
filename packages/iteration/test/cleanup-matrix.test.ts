@@ -150,6 +150,51 @@ function* ints_true(): Generator<boolean> {
   while (true) yield true;
 }
 
+// --- flat functions derived from transducers, and the multi-input ones -----------
+twin("chunked", "stream", (s) => [2, s]);
+twin("scan", "stream", (s, w) => [w((a: number, x: number) => a + x), 0, s], { cb: true });
+twin("intersperse", "stream", (s) => [",", s]);
+twin("tap", "stream", (s, w) => [w(() => {}), s], { cb: true });
+twin("reject", "stream", (s, w) => [w(() => false), s], { cb: true });
+add(
+  "mapAsync",
+  "async",
+  "stream",
+  (s, w) =>
+    api.mapAsync!(
+      w((x: number) => x),
+      s,
+    ),
+  { cb: true },
+);
+add(
+  "filterAsync",
+  "async",
+  "stream",
+  (s, w) =>
+    api.filterAsync!(
+      w(() => true),
+      s,
+    ),
+  { cb: true },
+);
+add(
+  "flatMapAsync",
+  "async",
+  "stream",
+  (s, w) =>
+    api.flatMapAsync!(
+      w((x: number) => [x, x]),
+      s,
+    ),
+  { cb: true },
+);
+twin("roundRobin", "stream", (s) => [s, ints()], { label: "(source first)" });
+twin("roundRobin", "stream", (s) => [ints(), s], { label: "(source second)" });
+twin("interleave", "stream", (s) => [s, ints()], { label: "(source first)" });
+twin("interleave", "stream", (s) => [ints(), s], { label: "(source second)" });
+twin("partition", "consumer", (s, w) => [w(() => true), s], { cb: true });
+
 // --- iterator-tools ----------------------------------------------------------
 twin("concat", "stream", (s) => [s]);
 twin("chain", "stream", (s) => [s]);
@@ -399,6 +444,8 @@ const exclusions: Record<string, string> = {
   isIterable: "type guard; consumes nothing",
   isAsyncIterator: "deprecated alias of isAsyncIterable; consumes nothing",
   isIterator: "deprecated alias of isIterable; consumes nothing",
+  rangeSync: "generator of numbers; takes no source",
+  rangeAsync: "generator of numbers; takes no source",
   exhaustable: "type guard; consumes nothing",
   pause: "a timer; takes no source",
   throwIfAborted: "signal check; takes no source",

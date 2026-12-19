@@ -125,7 +125,8 @@ for (const a of emptyAsync()) {
 
 ### `countSync` & `countBigSync`; `countAsync` & `countBigAsync`
 
-Create a sequence of integers
+Create a sequence of integers. **The upper bound is inclusive**: `countSync(3)` yields `0, 1, 2, 3`,
+not `0, 1, 2`. For a half-open range (Python's `range`) use [`rangeSync`](#rangesync--rangeasync).
 
 ```javascript
 import {
@@ -136,17 +137,23 @@ import {
 } from "@johnhenry/iteration";
 for (const a of countSync(0, 9)) {
   console.log(a);
-} // logs 1, 2, 3, 4, 5, 6, 7, 8, 9
+} // logs 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
 for (const a of countBigSync(9n, 0n)) {
   console.log(a);
 } // logs 9n, 8n, 7n, 6n, 5n, 4n, 3n, 2n, 1n, 0n
 for await (const a of countAsync(0, 9)) {
   console.log(a);
-} // logs 1, 2, 3, 4, 5, 6, 7, 8, 9
+} // logs 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
 for await (const a of countBigAsync(9n, 0n)) {
   console.log(a);
 } // logs 9n, 8n, 7n, 6n, 5n, 4n, 3n, 2n, 1n, 0n
+[...countSync(0, 4, 2)]; // [0, 2, 4]
+[...countSync(4, 0, 2)]; // [4, 2, 0]: the increment is a magnitude, in either direction
 ```
+
+`inc` must be positive and finite (a positive bigint for `countBig*`): `countSync(0, 3, 0)`, a negative
+or `NaN` increment used to never end and now throw a `RangeError` at the call. A wrong type is a
+`TypeError`.
 
 ### `syncFrom` & `asyncFrom`
 
@@ -747,6 +754,98 @@ compressSync(["a", "b", "c", "d"], [1, 0, 1, 0]); // yields 'a', 'c'
 [...zipLongestSync(null, [1, 2, 3], ["a", "b"])]; // [[1,'a'],[2,'b'],[3,null]] (deprecated: zipSync([...], { mode: "longest", padding }))
 [...isliceSync([1, 2, 3, 4, 5, 6, 7, 8], 1, 8, 2)]; // [2,4,6,8]
 ```
+
+### More flat functions
+
+Derived from the transducers above with `fromTransducer`, so the driver owns closing and pull counts
+(the source is closed on early exit and when a callback throws, and never when its own `next()`
+threw). The Async twins take sync or async iterables. Callbacks of the Sync twins are synchronous. In
+the Async twins, `mapAsync`, `filterAsync`, `rejectAsync` and `partitionAsync` await what the callback
+returns, so an `async` predicate works (`filterAsync(async (x) => x > 2, [1, 2, 3, 4])` yields `3, 4`);
+`tapAsync` and `flatMapAsync` callbacks stay synchronous.
+
+```javascript
+import {
+  chunkedSync, scanSync, intersperseSync, tapSync, rejectSync,
+  mapAsync, filterAsync, flatMapAsync,
+} from "@johnhenry/iteration";
+
+[...chunkedSync(2, [1, 2, 3, 4, 5])]; // [[1,2],[3,4],[5]]   (the last chunk may be short)
+[...scanSync((a, x) => a + x, 0, [1, 2, 3])]; // [1, 3, 6]   (the seed is not emitted)
+[...intersperseSync(",", ["a", "b", "c"])]; // ["a", ",", "b", ",", "c"]
+[...rejectSync((x) => x % 2, [1, 2, 3, 4])]; // [2, 4]   (Python's filterfalse)
+[...tapSync(console.log, [1, 2])]; // [1, 2], logging each
+for await (const x of mapAsync(async (x, i) => x * i, asyncSource)) {}
+```
+
+- `chunkedSync(size, iterable)` throws a `RangeError` at the call unless `size` is an integer `>= 1`.
+  `windowedSync(iterable, n)` checks `n` the same way (it used to yield forever for `0` and nothing
+  for `-1`, `1.5` or `NaN`).
+- `windowedSync`/`windowedAsync`, `countSync`/`countAsync` (and the `Big` forms), `chunked*` and
+  `range*` are plain functions that validate their arguments at the call and return a generator. They are
+  not generator functions themselves (`windowedSync.constructor.name` is `Function`), though what they
+  return is a generator.
+- **No `mapSync`, `filterSync`, `flatMapSync`**: native `Iterator.prototype.map/filter/flatMap` already
+  do that and close their source correctly. The async helpers are not shipped yet, so `mapAsync`,
+  `filterAsync` and `flatMapAsync` are here, with the native shape (`fn(item, index)`).
+  `flatMapAsync`'s `fn` returns a *sync* iterable.
+- **No `distinctSync`**: global dedupe by key is `uniqueSync`/`uniqueAsync`; consecutive-only is the
+  `dedupe` transducer.
+
+#### `roundRobinSync` / `interleaveSync` (and `Async`)
+
+Take one item from each input in turn.
+
+```javascript
+[...roundRobinSync([1, 2, 3], [4], [5, 6])]; // [1, 4, 5, 2, 6, 3]  skips inputs that have ended
+[...interleaveSync([1, 2, 3], [4, 5])];       // [1, 4, 2, 5]        stops when the SHORTEST ends
+```
+
+- `roundRobin` keeps everything (Python's `roundrobin` recipe). `interleave` is more-itertools'
+  `interleave`: it reads a whole round before yielding from it, so an item read from an earlier input in
+  the round where a later one ends is dropped, and it closes the other inputs. With no inputs both are
+  empty.
+- Neither is `zip` (which yields tuples) nor `mergeAsync` (which takes whichever input is ready first;
+  these have a fixed order). The Async versions pull **one input at a time, in turn**, awaiting each
+  before the next, so at most one `next()` is outstanding: fair and bounded, but a slow input holds up
+  the rest.
+- Closing: when the consumer stops or an input throws, every input still open is closed once; an input
+  that ended is not, and one whose `next()` threw is not. The same iterator passed twice is pulled twice
+  per round and closed once.
+
+#### `partitionSync` / `partitionAsync`
+
+`partitionSync(predicate, iterable)` returns `[passing, failing]` arrays. **It is eager**: it reads the
+whole source and holds all of it in memory, so it never returns for an infinite source
+(`partitionAsync` returns a promise). It is unrelated to the `partitionBy` transducer, which groups
+consecutive runs by key. A type-guard predicate narrows both arrays.
+
+```javascript
+partitionSync((x) => x > 2, [1, 5, 2, 3]); // [[5, 3], [1, 2]]
+```
+
+#### `rangeSync` & `rangeAsync`
+
+`rangeSync(start, stop, step)` is half-open (`stop` is not yielded), shaped like the Stage 2
+`Iterator.range` proposal. `countSync` is the inclusive one.
+
+```javascript
+[...rangeSync(0, 5)]; // [0, 1, 2, 3, 4]
+[...rangeSync(5, 0, -2)]; // [5, 3, 1]
+[...rangeSync(0, -2)]; // [0, -1]   (the default step is -1 when stop < start)
+[...rangeSync(0, 1, 0.1)]; // start + step * k, so no drift: [0, 0.1, 0.2, 0.30000000000000004, ...]
+[...rangeSync(0n, 3n)]; // [0n, 1n, 2n]
+rangeSync(0, Infinity); // infinite
+```
+
+A step that points away from `stop` yields nothing. A step of `0`, `NaN` or an infinite step, `NaN`
+bounds and an infinite `start` throw a `RangeError` at the call; mixing numbers and bigints throws a
+`TypeError` (a bigint `start` may take an infinite `stop`).
+
+Number ranges must stay within `Number.MAX_SAFE_INTEGER` in magnitude (`start`, a finite `stop` and
+`step`): beyond it consecutive values would repeat (`2 ** 53 + 1 === 2 ** 53`), so the call throws a
+`RangeError`. Use bigints for big ranges: `[...rangeSync(2n ** 53n, 2n ** 53n + 4n)]`. A `-0` is never
+yielded (`rangeSync(-0, 2)` starts at `0`).
 
 ## Combinatorics — moved to `@johnhenry/math`
 
