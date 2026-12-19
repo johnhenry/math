@@ -1,7 +1,7 @@
 # Changelog
 
 Notable changes to the `math` monorepo (`@johnhenry/math`, `@johnhenry/iteration`,
-`@johnhenry/math-prototype-patch`, `@johnhenry/math-sample`). The format follows
+`@johnhenry/math-prototype-patch`, `@johnhenry/math-sample`, `@johnhenry/combinatorics`). The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Per-package release history is on npm;
 versions were reset to `0.0.0` when the packages moved under the `@johnhenry` scope.
 
@@ -9,6 +9,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ### Added
 
+- New package `@johnhenry/combinatorics`: `product` (tuple-typed, Python order, repeated one-shot sources buffered once),
+  `cartesianPower`, `permutations`, `combinations`, `combinationsWithReplacement`; invalid `r` yields nothing. Refs #136.
 - `@johnhenry/math-sample` parts 2 and 3: 3D samplers (surface, parametric surface, space curve, vector field) returning
   typed-array meshes with holes instead of spikes; complex raster, conformal grid, zeros and poles; ODE slope field,
   RK4/adaptive integration, solution curves, phase portrait with fixed-point classification; Taylor, series and
