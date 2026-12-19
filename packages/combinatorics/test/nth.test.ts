@@ -64,23 +64,33 @@ test("nthCombination equals the enumerator at every index", () => {
 
 test("nthCombinationWithReplacement equals the enumerator at every index", () => {
   fc.assert(
-    fc.property(fc.array(fc.integer({ min: 0, max: 9 }), { maxLength: 5 }), fc.integer({ min: 0, max: 5 }), (pool, r) => {
-      checkAgainst(
-        [...combinationsWithReplacement(pool, r)],
-        (i) => nthCombinationWithReplacement(pool, i, r),
-        combinationsWithReplacementCount(pool.length, r),
-      );
-    }),
+    fc.property(
+      fc.array(fc.integer({ min: 0, max: 9 }), { maxLength: 5 }),
+      fc.integer({ min: 0, max: 5 }),
+      (pool, r) => {
+        checkAgainst(
+          [...combinationsWithReplacement(pool, r)],
+          (i) => nthCombinationWithReplacement(pool, i, r),
+          combinationsWithReplacementCount(pool.length, r),
+        );
+      },
+    ),
     { numRuns: 60 },
   );
 });
 
 test("nthProduct equals the enumerator at every index", () => {
   fc.assert(
-    fc.property(fc.array(smallArray.map((a) => a.slice(0, 4)), { maxLength: 4 }), (pools) => {
-      const all = [...product(...pools)];
-      checkAgainst(all, (i) => nthProduct(pools, i), productCount(...pools.map((p) => p.length)));
-    }),
+    fc.property(
+      fc.array(
+        smallArray.map((a) => a.slice(0, 4)),
+        { maxLength: 4 },
+      ),
+      (pools) => {
+        const all = [...product(...pools)];
+        checkAgainst(all, (i) => nthProduct(pools, i), productCount(...pools.map((p) => p.length)));
+      },
+    ),
     { numRuns: 60 },
   );
 });
@@ -145,11 +155,12 @@ test("invalid r gives undefined, under a bound", () => {
     const r = bad as number;
     assert.equal(nthCombination([1, 2, 3], 0, r), undefined, `comb ${label}`);
     assert.equal(nthCombinationWithReplacement([1, 2, 3], 0, r), undefined, `cwr ${label}`);
-    if (label !== "undefined" && label !== "null") assert.equal(nthPermutation([1, 2, 3], 0, r), undefined, `perm ${label}`);
+    if (label !== "undefined" && label !== "null")
+      assert.equal(nthPermutation([1, 2, 3], 0, r), undefined, `perm ${label}`);
   }
   assert.equal(nthPermutation([1, 2, 3], 0, 4), undefined);
   assert.equal(nthCombination([1, 2, 3], 0, 4), undefined);
-  assert.deepStrictEqual(nthCombinationWithReplacement([1, 2], 3, 3), [1, 2, 2]);
+  assert.deepStrictEqual(nthCombinationWithReplacement([1, 2], 2, 3), [1, 2, 2]);
   assert.deepStrictEqual(nthPermutation([1, 2, 3], 5, null as unknown as undefined), [3, 2, 1]);
   assert.ok(BOUND > 0);
 });

@@ -4,10 +4,7 @@ import fc from "fast-check";
 import { combinations, nthPowerSet, powerSet, powerSetCount } from "../src/index.ts";
 
 test("powerSet: by size, then lexicographic by position", () => {
-  assert.deepStrictEqual(
-    [...powerSet([1, 2, 3])],
-    [[], [1], [2], [3], [1, 2], [1, 3], [2, 3], [1, 2, 3]],
-  );
+  assert.deepStrictEqual([...powerSet([1, 2, 3])], [[], [1], [2], [3], [1, 2], [1, 3], [2, 3], [1, 2, 3]]);
   assert.deepStrictEqual([...powerSet([])], [[]]);
   assert.deepStrictEqual([...powerSet(["a"])], [[], ["a"]]);
 });

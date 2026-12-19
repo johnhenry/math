@@ -4,22 +4,22 @@ import { test } from "node:test";
 import {
   cartesianPower,
   combinations,
-  combinationsCount,
-  combinationsWithReplacementCount,
   diagonalProduct,
+  type combinationsCount,
+  type combinationsWithReplacementCount,
   distinctCombinations,
   distinctPermutations,
-  distinctPermutationsCount,
+  type distinctPermutationsCount,
   nthCombination,
   nthCombinationWithReplacement,
   nthPermutation,
   nthProduct,
   permutations,
-  permutationsCount,
+  type permutationsCount,
   powerSet,
-  powerSetCount,
+  type powerSetCount,
   product,
-  productCount,
+  type productCount,
 } from "../src/index.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

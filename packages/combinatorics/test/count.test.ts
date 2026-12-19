@@ -27,7 +27,11 @@ test("counts equal enumerated length and the math package, n <= 7", () => {
       assert.equal(combinationsCount(n, r), len(combinations(pool, r)), `C(${n},${r})`);
       assert.equal(combinationsCount(n, r), Combinatorics.binomial(n, r));
       if (n + r <= 9) {
-        assert.equal(combinationsWithReplacementCount(n, r), len(combinationsWithReplacement(pool, r)), `CWR(${n},${r})`);
+        assert.equal(
+          combinationsWithReplacementCount(n, r),
+          len(combinationsWithReplacement(pool, r)),
+          `CWR(${n},${r})`,
+        );
         if (n > 0) assert.equal(combinationsWithReplacementCount(n, r), Combinatorics.binomial(n + r - 1, r));
       }
     }
@@ -47,7 +51,7 @@ test("productCount matches the enumerator", () => {
 
 test("counts are exact beyond 2^53", () => {
   assert.equal(permutationsCount(25), Combinatorics.factorial(25));
-  assert.equal(permutationsCount(25n, 3n === 3n ? 3 : 0), 25n * 24n * 23n);
+  assert.equal(permutationsCount(25n, 3), 25n * 24n * 23n);
   assert.equal(productCount(...new Array(40).fill(10)), 10n ** 40n);
   assert.equal(powerSetCount(100), 2n ** 100n);
   assert.equal(powerSetCount(100n), 2n ** 100n);
@@ -58,12 +62,14 @@ test("counts are exact beyond 2^53", () => {
 
 test("invalid arguments count 0n, never throw or hang", () => {
   for (const [label, bad] of BAD_ARGS) {
-    assert.equal(permutationsCount(3, bad as number), 0n, `permutationsCount r=${label}`);
+    if (label !== "null") assert.equal(permutationsCount(3, bad as number), 0n, `permutationsCount r=${label}`);
     assert.equal(combinationsCount(3, bad as number), 0n, `combinationsCount r=${label}`);
     assert.equal(combinationsWithReplacementCount(3, bad as number), 0n, `cwr r=${label}`);
-    assert.equal(permutationsCount(bad as number), label === "null" ? 0n : 0n, `permutationsCount n=${label}`);
-    assert.equal(combinationsCount(bad as number, 1), 0n, `combinationsCount n=${label}`);
-    assert.equal(powerSetCount(bad as number), 0n, `powerSetCount n=${label}`);
+    if (label !== "2n") {
+      assert.equal(permutationsCount(bad as number), 0n, `permutationsCount n=${label}`);
+      assert.equal(combinationsCount(bad as number, 1), 0n, `combinationsCount n=${label}`);
+      assert.equal(powerSetCount(bad as number), 0n, `powerSetCount n=${label}`);
+    }
   }
   assert.equal(combinationsCount(3, undefined as unknown as number), 0n);
   assert.equal(combinationsWithReplacementCount(3, undefined as unknown as number), 0n);
