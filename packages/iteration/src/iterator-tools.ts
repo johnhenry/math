@@ -116,25 +116,34 @@ export const reduceSync = function* <In, Out = unknown>(
       init.length = 0;
       break;
     }
+    if (next === HALT) continue; // ignore_halt: keep the buffer, carry on
     init = next as unknown[];
-    // Index drain (linear); finally trims exactly the consumed prefix, so an early
+    // Index drain (linear). The common case (one emission) skips the try/finally;
+    // otherwise `finally` trims exactly the consumed prefix, so an early
     // return()/throw() leaves the same leftovers a shift() loop would.
-    let i = 0;
-    try {
-      while (i < init.length) yield init[i++] as Out;
-    } finally {
-      init.splice(0, i);
+    if (init.length === 1) {
+      const only = init[0] as Out;
+      init.length = 0;
+      yield only;
+    } else if (init.length > 1) {
+      let i = 0;
+      try {
+        while (i < init.length) yield init[i++] as Out;
+      } finally {
+        if (i === init.length) init.length = 0;
+        else init.splice(0, i);
+      }
     }
   }
   if (step.complete) {
     init = step.complete(init);
-    // Index drain (linear); finally trims exactly the consumed prefix, so an early
-    // return()/throw() leaves the same leftovers a shift() loop would.
+    // Index drain, as above.
     let i = 0;
     try {
       while (i < init.length) yield init[i++] as Out;
     } finally {
-      init.splice(0, i);
+      if (i === init.length) init.length = 0;
+      else init.splice(0, i);
     }
   }
 };
@@ -164,25 +173,34 @@ export const reduceAsync = async function* <In, Out = unknown>(
       init.length = 0;
       break;
     }
+    if (next === HALT) continue; // ignore_halt: keep the buffer, carry on
     init = next as unknown[];
-    // Index drain (linear); finally trims exactly the consumed prefix, so an early
+    // Index drain (linear). The common case (one emission) skips the try/finally;
+    // otherwise `finally` trims exactly the consumed prefix, so an early
     // return()/throw() leaves the same leftovers a shift() loop would.
-    let i = 0;
-    try {
-      while (i < init.length) yield init[i++] as Out;
-    } finally {
-      init.splice(0, i);
+    if (init.length === 1) {
+      const only = init[0] as Out;
+      init.length = 0;
+      yield only;
+    } else if (init.length > 1) {
+      let i = 0;
+      try {
+        while (i < init.length) yield init[i++] as Out;
+      } finally {
+        if (i === init.length) init.length = 0;
+        else init.splice(0, i);
+      }
     }
   }
   if (step.complete) {
     init = step.complete(init);
-    // Index drain (linear); finally trims exactly the consumed prefix, so an early
-    // return()/throw() leaves the same leftovers a shift() loop would.
+    // Index drain, as above.
     let i = 0;
     try {
       while (i < init.length) yield init[i++] as Out;
     } finally {
-      init.splice(0, i);
+      if (i === init.length) init.length = 0;
+      else init.splice(0, i);
     }
   }
 };

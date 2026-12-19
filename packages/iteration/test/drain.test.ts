@@ -131,7 +131,8 @@ test("ignore_halt: a HALT from the step is ignored, not used as the buffer (sync
 
 test("ignore_halt: a HALT from the step is ignored, not used as the buffer (async)", async () => {
   const out: number[] = [];
-  for await (const v of reduceAsync<number, number>(asyncFromArray([1, 2, 3, 4, 5]), haltingStep(), [], true)) out.push(v);
+  for await (const v of reduceAsync<number, number>(asyncFromArray([1, 2, 3, 4, 5]), haltingStep(), [], true))
+    out.push(v);
   assert.deepEqual(out, [1, 2]);
 });
 
@@ -142,6 +143,12 @@ test("ignore_halt: take(2) through reduceSync/reduceAsync still yields its two i
   };
   assert.deepEqual([...reduceSync([1, 2, 3, 4], transducers.take<number>(2)(emit), [], true)], [1, 2]);
   const out: number[] = [];
-  for await (const v of reduceAsync<number, number>(asyncFromArray([1, 2, 3, 4]), transducers.take<number>(2)(emit), [], true)) out.push(v);
+  for await (const v of reduceAsync<number, number>(
+    asyncFromArray([1, 2, 3, 4]),
+    transducers.take<number>(2)(emit),
+    [],
+    true,
+  ))
+    out.push(v);
   assert.deepEqual(out, [1, 2]);
 });
