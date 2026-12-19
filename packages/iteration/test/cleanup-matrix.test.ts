@@ -169,9 +169,30 @@ twin(
   { cb: true },
 );
 
-// --- tee: closing a branch closes the shared source --------------------------
-add("teeSync", "sync", "stream", (s) => api.teeSync!(2)(s)[0]);
-add("teeAsync", "async", "stream", (s) => api.teeAsync!(2)(s)[0]);
+// --- tee: the source closes once every branch has closed ---------------------
+// Closing ONE branch no longer closes the shared source (#138), so the row hands the scenario a stream whose
+// return()/break/error closes both branches; the source must then close exactly once. The single-branch case is
+// covered in test/tee.test.ts.
+add("teeSync", "sync", "stream", (s) => {
+  const [a, b] = api.teeSync!(2)(s) as [Generator, Generator];
+  return (function* () {
+    try {
+      yield* a;
+    } finally {
+      b.return(undefined);
+    }
+  })();
+});
+add("teeAsync", "async", "stream", (s) => {
+  const [a, b] = api.teeAsync!(2)(s) as [AsyncGenerator, AsyncGenerator];
+  return (async function* () {
+    try {
+      yield* a;
+    } finally {
+      await b.return(undefined);
+    }
+  })();
+});
 
 // --- concurrency, abort, combine ----------------------------------------------
 add(
@@ -359,28 +380,6 @@ type Scenario = "return" | "break" | "short-circuit" | "callback throws" | "sour
  * Delete an entry in the change that fixes it, and the row turns on.
  */
 const KNOWN: Record<string, string> = {};
-
-const markKnown = (reason: string, labels: string[], scenarios: Scenario[], kinds?: Kind[]): void => {
-  for (const label of labels) {
-    for (const scenario of scenarios) {
-      for (const kind of kinds ?? [undefined]) KNOWN[`${label} | ${scenario}${kind ? `/${kind}` : ""}`] = reason;
-    }
-  }
-};
-
-// Found while writing this matrix; no issue filed yet. Closes a source whose next() threw, which the
-// rest of the package deliberately does not do (a source that threw is already finished).
-markKnown(
-  "closes a source whose next() threw (tee branch cleanup, see #138; no issue filed yet for this part)",
-  ["teeSync", "teeAsync"],
-  ["source throws"],
-);
-markKnown(
-  "teeAsync throws a TypeError on a sync iterable (same defect as the #130 Async twins; not listed there yet)",
-  ["teeAsync"],
-  ["return", "break"],
-  ["syncObject", "syncGen"],
-);
 
 const knownFor = (label: string, scenario: string, kind: Kind): string | undefined =>
   KNOWN[`${label} | ${scenario}/${kind}`] ?? KNOWN[`${label} | ${scenario}`] ?? KNOWN[`${label} | *`];
