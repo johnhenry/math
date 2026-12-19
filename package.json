@@ -10,7 +10,8 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
+    "test": "turbo run test && npm run test:pack",
+    "test:pack": "node --test scripts/pack-contents.test.mjs",
     "test:build": "turbo run test:build",
     "docs": "turbo run docs",
     "examples": "for f in examples/*.mjs; do echo \"== $f\"; node \"$f\" || exit 1; done",
