@@ -38,6 +38,14 @@ const validate = (name: string, options: TeeOptions, allowWait: boolean): Requir
   return { limit, overflow };
 };
 
+/** `num` must be an integer >= 1 (a tee with no branch has nowhere to put an item). */
+const checkBranches = (name: string, num: unknown): void => {
+  if (typeof num === "number" && Number.isInteger(num) && num >= 1) return;
+  throw new RangeError(
+    `${name}: num must be an integer >= 1, got ${typeof num === "bigint" ? `${num}n` : typeof num === "string" ? JSON.stringify(num) : String(num)}`,
+  );
+};
+
 const overflowError = (name: string, limit: number): RangeError =>
   new RangeError(`${name}: a branch already holds ${limit} unread items (overflow: "error")`);
 
@@ -109,7 +117,7 @@ const asyncSource = <T>(iterable: AsyncIterable<T> | Iterable<T>): AsyncIterator
  * (a branch that ran to the end counts as closed), unless it already ended or
  * threw by itself. A closed branch stops buffering items.
  *
- * @param num number of iterators to create
+ * @param num number of iterators to create (an integer `>= 1`; a `RangeError` is thrown at the call otherwise)
  * @param options `{ limit, overflow }`: bound how far branches may drift apart
  * @returns a function that takes the source iterable and returns an array of `num` generators
  * @see teeAsync
@@ -121,9 +129,9 @@ const asyncSource = <T>(iterable: AsyncIterable<T> | Iterable<T>): AsyncIterator
  * [...b]; // [0, 1, 2]
  * ```
  */
-export const teeSync =
-  (num = 0, options?: TeeSyncOptions) =>
-  <T>(iterable: Iterable<T>): Array<Generator<T>> => {
+export const teeSync = (num: number, options?: TeeSyncOptions) => {
+  checkBranches("teeSync", num);
+  return <T>(iterable: Iterable<T>): Array<Generator<T>> => {
     const { limit, overflow } = options ? validate("teeSync", options, false) : { limit: Infinity, overflow: "error" };
     const source = iterable[Symbol.iterator]();
     const buffers: T[][] = new Array(num).fill(null).map(() => []);
@@ -180,6 +188,7 @@ export const teeSync =
       );
     });
   };
+};
 
 /**
  * Create a function that tees an async (or sync) iterable onto `num` independent async iterators.
@@ -189,7 +198,7 @@ export const teeSync =
  * (a branch that ran to the end counts as closed), unless it already ended or
  * threw by itself. A closed branch stops buffering items.
  *
- * @param num number of iterators to create
+ * @param num number of iterators to create (an integer `>= 1`; a `RangeError` is thrown at the call otherwise)
  * @param options `{ limit, overflow }`: bound how far branches may drift apart
  * @returns a function that takes the source iterable and returns an array of `num` async generators
  * @see teeSync
@@ -202,9 +211,9 @@ export const teeSync =
  * };
  * ```
  */
-export const teeAsync =
-  (num = 0, options?: TeeOptions) =>
-  <T>(iterable: AsyncIterable<T> | Iterable<T>): Array<AsyncGenerator<T>> => {
+export const teeAsync = (num: number, options?: TeeOptions) => {
+  checkBranches("teeAsync", num);
+  return <T>(iterable: AsyncIterable<T> | Iterable<T>): Array<AsyncGenerator<T>> => {
     const { limit, overflow } = options ? validate("teeAsync", options, true) : { limit: Infinity, overflow: "error" };
     const source = asyncSource(iterable);
     const buffers: T[][] = new Array(num).fill(null).map(() => []);
@@ -309,3 +318,4 @@ export const teeAsync =
       );
     });
   };
+};
