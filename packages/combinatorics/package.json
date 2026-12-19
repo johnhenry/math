@@ -10,43 +10,53 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./product": {
       "types": "./dist/product.d.ts",
-      "import": "./dist/product.js"
+      "import": "./dist/product.js",
+      "default": "./dist/product.js"
     },
     "./diagonal": {
       "types": "./dist/diagonal.d.ts",
-      "import": "./dist/diagonal.js"
+      "import": "./dist/diagonal.js",
+      "default": "./dist/diagonal.js"
     },
     "./permutations": {
       "types": "./dist/permutations.d.ts",
-      "import": "./dist/permutations.js"
+      "import": "./dist/permutations.js",
+      "default": "./dist/permutations.js"
     },
     "./combinations": {
       "types": "./dist/combinations.d.ts",
-      "import": "./dist/combinations.js"
+      "import": "./dist/combinations.js",
+      "default": "./dist/combinations.js"
     },
     "./count": {
       "types": "./dist/count.d.ts",
-      "import": "./dist/count.js"
+      "import": "./dist/count.js",
+      "default": "./dist/count.js"
     },
     "./nth": {
       "types": "./dist/nth.d.ts",
-      "import": "./dist/nth.js"
+      "import": "./dist/nth.js",
+      "default": "./dist/nth.js"
     },
     "./powerset": {
       "types": "./dist/powerset.d.ts",
-      "import": "./dist/powerset.js"
+      "import": "./dist/powerset.js",
+      "default": "./dist/powerset.js"
     },
     "./multiset": {
       "types": "./dist/multiset.d.ts",
-      "import": "./dist/multiset.js"
+      "import": "./dist/multiset.js",
+      "default": "./dist/multiset.js"
     },
     "./dependent": {
       "types": "./dist/dependent.d.ts",
-      "import": "./dist/dependent.js"
+      "import": "./dist/dependent.js",
+      "default": "./dist/dependent.js"
     }
   },
   "sideEffects": false,
