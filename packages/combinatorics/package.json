@@ -16,6 +16,10 @@
       "types": "./dist/product.d.ts",
       "import": "./dist/product.js"
     },
+    "./diagonal": {
+      "types": "./dist/diagonal.d.ts",
+      "import": "./dist/diagonal.js"
+    },
     "./permutations": {
       "types": "./dist/permutations.d.ts",
       "import": "./dist/permutations.js"

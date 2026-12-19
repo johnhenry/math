@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { diagonalProduct, product } from "../src/index.ts";
 import { diagonalProduct as fromSubpath } from "../src/diagonal.ts";
+import { diagonalProduct, product } from "../src/index.ts";
 import { closable, mulberry32, nat, refProduct, takeN } from "./helpers.ts";
 
 function* gen<T>(items: T[]): Generator<T> {
@@ -60,14 +60,16 @@ test("diagonalProduct: mixed finite and infinite inputs (bounded takes)", () => 
     const n = 1 + int(4);
     const kinds = Array.from({ length: n }, () => (int(2) ? Number.POSITIVE_INFINITY : 1 + int(4)));
     if (!kinds.includes(Number.POSITIVE_INFINITY)) kinds[int(n)] = Number.POSITIVE_INFINITY;
-    const srcs = kinds.map((L) => (L === Number.POSITIVE_INFINITY ? nat() : gen(Array.from({ length: L }, (_, i) => i))));
+    const srcs = kinds.map((L) =>
+      L === Number.POSITIVE_INFINITY ? nat() : gen(Array.from({ length: L }, (_, i) => i)),
+    );
     const K = 300 + int(700);
     const got = takeN(diagonalProduct(...(srcs as Iterable<number>[])), K) as number[][];
     assert.equal(got.length, K, "infinite product keeps producing");
     const keys = new Set(got.map((x) => x.join(",")));
     assert.equal(keys.size, K, "no duplicates");
     const lastS = sum(got[K - 1]);
-    for (const tup of got) tup.forEach((v, d) => assert.ok(v < kinds[d]));
+    for (const tup of got) for (let d = 0; d < n; d++) assert.ok(tup[d] < kinds[d]);
     // every valid tuple of every finished shell is present
     const rec = (d: number, rem: number, acc: number[]) => {
       if (d === n) {
@@ -77,13 +79,17 @@ test("diagonalProduct: mixed finite and infinite inputs (bounded takes)", () => 
       for (let j = 0; j <= rem && j < kinds[d]; j++) rec(d + 1, rem - j, [...acc, j]);
     };
     for (let s = 0; s < lastS; s++) rec(0, s, []);
-    got.forEach((tuple, pos) => assert.ok(BigInt(pos) <= binom(sum(tuple) + n, n) - 1n));
+    got.forEach((tuple, pos) => {
+      assert.ok(BigInt(pos) <= binom(sum(tuple) + n, n) - 1n);
+    });
   }
 });
 
 test("diagonalProduct: all-infinite input is fair (position bound, 3 dims)", () => {
   const got = takeN(diagonalProduct(nat(), nat(), nat()), 2000);
-  got.forEach((t, pos) => assert.ok(BigInt(pos) <= binom(sum(t) + 3, 3) - 1n));
+  got.forEach((t, pos) => {
+    assert.ok(BigInt(pos) <= binom(sum(t) + 3, 3) - 1n);
+  });
   assert.equal(new Set(got.map(String)).size, 2000);
 });
 
@@ -198,7 +204,8 @@ test("diagonalProduct: cache window is about (n! * N)^(1/n) per infinite dimensi
     let fact = 1;
     for (let i = 2; i <= n; i++) fact *= i;
     const predicted = (fact * N) ** (1 / n);
-    for (const s of stats) assert.ok(s.pulled <= predicted * 1.2 + 5, `n=${n} pulled ${s.pulled}, predicted ${predicted}`);
+    for (const s of stats)
+      assert.ok(s.pulled <= predicted * 1.2 + 5, `n=${n} pulled ${s.pulled}, predicted ${predicted}`);
   }
 });
 

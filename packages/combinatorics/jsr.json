@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./product": "./src/product.ts",
+    "./diagonal": "./src/diagonal.ts",
     "./permutations": "./src/permutations.ts",
     "./combinations": "./src/combinations.ts"
   },
