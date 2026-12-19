@@ -154,8 +154,14 @@ function* ints_true(): Generator<boolean> {
 twin("concat", "stream", (s) => [s]);
 twin("chain", "stream", (s) => [s]);
 twin("conjoin", "stream", (s) => [s, 1]);
-twin("zip", "stream", (s) => [s, ints()], { label: "(source first)" });
-twin("zip", "stream", (s) => [ints(), s], { label: "(source second)" });
+twin("zip", "stream", (s) => [[s, ints()]], { label: "(source first)" });
+twin("zip", "stream", (s) => [[ints(), s]], { label: "(source second)" });
+twin("zip", "stream", (s) => [[s, ints()], { mode: "longest" }], { label: "(longest, source first)" });
+twin("zip", "stream", (s) => [[ints(), s], { mode: "longest" }], { label: "(longest, source second)" });
+twin("zip", "stream", (s) => [[s, ints()], { mode: "strict" }], { label: "(strict, source first)" });
+twin("zip", "stream", (s) => [[ints(), s], { mode: "strict" }], { label: "(strict, source second)" });
+twin("zipKeyed", "stream", (s) => [{ a: s, b: ints() }], { label: "(source first)" });
+twin("zipKeyed", "stream", (s) => [{ a: ints(), b: s }], { label: "(source second)" });
 twin(
   "reduce",
   "stream",

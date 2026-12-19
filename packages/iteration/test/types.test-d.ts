@@ -1,0 +1,68 @@
+// Type-level tests, compiled by `npm run typecheck` (tsconfig.types.json) and never run.
+import { zipAsync, zipKeyedAsync, zipKeyedSync, zipLongestAsync, zipLongestSync, zipSync } from "../src/index.ts";
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const expectType = <T>(_value: T): void => {};
+const assertEqual = <A, B>(_ok: Equal<A, B>): void => {};
+
+type ItemOf<G> = G extends Generator<infer T> ? T : never;
+type AsyncItemOf<G> = G extends AsyncGenerator<infer T> ? T : never;
+
+// Tuple preservation.
+const pairs = zipSync([
+  [1, 2],
+  ["a", "b"],
+]);
+assertEqual<ItemOf<typeof pairs>, [number, string]>(true);
+
+const triples = zipSync([[1], ["a"], [true]]);
+assertEqual<ItemOf<typeof triples>, [number, string, boolean]>(true);
+
+const apairs = zipAsync([
+  (async function* () {
+    yield 1;
+  })(),
+  ["a"],
+]);
+assertEqual<AsyncItemOf<typeof apairs>, [number, string]>(true);
+
+// Explicit mode "shortest" and "strict" keep the tuple.
+const strict = zipSync([[1], ["a"]], { mode: "strict" });
+assertEqual<ItemOf<typeof strict>, [number, string]>(true);
+const shortest = zipSync([[1], ["a"]], { mode: "shortest" });
+assertEqual<ItemOf<typeof shortest>, [number, string]>(true);
+
+// Longest adds the padding type (undefined when there is no padding).
+const longest = zipSync([[1], ["a"]], { mode: "longest" });
+assertEqual<ItemOf<typeof longest>, [number | undefined, string | undefined]>(true);
+const padded = zipSync([[1], ["a"]], { mode: "longest", padding: [0] });
+assertEqual<ItemOf<typeof padded>, [number | number, string | number]>(true);
+const apadded = zipAsync([[1], ["a"]], { mode: "longest", padding: [null] });
+assertEqual<AsyncItemOf<typeof apadded>, [number | null, string | null]>(true);
+
+// A mode that is only known as the union gives unknown elements.
+declare const anyMode: "shortest" | "longest" | "strict";
+const dynamic = zipSync([[1], ["a"]], { mode: anyMode });
+expectType<Generator<readonly unknown[]>>(dynamic);
+
+// Keyed.
+const keyed = zipKeyedSync({ a: [1, 2], b: ["x"] });
+assertEqual<ItemOf<typeof keyed>, { a: number; b: string }>(true);
+const keyedLongest = zipKeyedSync({ a: [1, 2], b: ["x"] }, { mode: "longest", padding: { b: "pad" } });
+assertEqual<ItemOf<typeof keyedLongest>, { a: number | string; b: string }>(true);
+const akeyed = zipKeyedAsync({ a: [1, 2], b: ["x"] });
+assertEqual<AsyncItemOf<typeof akeyed>, { a: number; b: string }>(true);
+
+// The deprecated positional zipLongest keeps its types.
+const legacy = zipLongestSync<number | string, null>(null, [1, 2], ["a"]);
+assertEqual<ItemOf<typeof legacy>, Array<number | string | null>>(true);
+const alegacy = zipLongestAsync<number, string>("x", [1]);
+assertEqual<AsyncItemOf<typeof alegacy>, Array<number | string>>(true);
+
+// The old positional form is a type error.
+// @ts-expect-error iterables must be passed as one array
+zipSync([1, 2], [3, 4]);
+// @ts-expect-error iterables must be passed as one array
+zipAsync([1], [2], [3]);
+// @ts-expect-error an unknown mode
+zipSync([[1]], { mode: "all" });
