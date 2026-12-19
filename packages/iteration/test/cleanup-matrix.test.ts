@@ -368,10 +368,6 @@ const markKnown = (reason: string, labels: string[], scenarios: Scenario[], kind
   }
 };
 
-const both = (base: string, suffix = ""): string[] => [`${base}Sync${suffix}`, `${base}Async${suffix}`];
-
-markKnown("#130: first never closes its source after reading the first item", both("first"), ["short-circuit"]);
-
 // Found while writing this matrix; no issue filed yet. Each closes a source whose next() threw, which the
 // rest of the package deliberately does not do (a source that threw is already finished).
 markKnown(
@@ -385,8 +381,8 @@ markKnown(
   ["source throws"],
 );
 markKnown(
-  "closes a source whose next() threw (abortable with a signal, and so firstAsync/nthAsync with a signal; no issue filed yet)",
-  ["abortable (with signal)", "firstAsync (with signal)", "nthAsync (with signal)"],
+  "closes a source whose next() threw (abortable with a signal; no issue filed yet)",
+  ["abortable (with signal)"],
   ["source throws"],
 );
 markKnown(
