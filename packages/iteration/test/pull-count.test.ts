@@ -147,6 +147,21 @@ const cases: Array<[mode: "sync" | "async", Case]> = [
   }),
   ...twins("zipKeyed", (f, s) => f({ a: s, b: ints() }), { label: "(source first)", read: 3, pulled: 3 }),
   ...twins("zipLongest", (f, s) => f(0, s, ints()), { read: 3, pulled: 3 }),
+  // --- flat functions derived from transducers, and multi-input scheduling ---
+  ...twins("chunked", (f, s) => f(2, s), { read: 2, pulled: 4 }),
+  ...twins("scan", (f, s) => f((a: number, x: number) => a + x, 0, s), { read: 3, pulled: 3 }),
+  ...twins("intersperse", (f, s) => f(",", s), { read: 3, pulled: 2 }),
+  ...twins("tap", (f, s) => f(() => {}, s), { read: 3, pulled: 3 }),
+  ...twins("reject", (f, s) => f(() => false, s), { read: 3, pulled: 3 }),
+  ["async", { name: "mapAsync", run: (s: Src) => api.mapAsync!((x: number) => x, s), read: 3, pulled: 3 }],
+  ["async", { name: "filterAsync", run: (s: Src) => api.filterAsync!(() => true, s), read: 3, pulled: 3 }],
+  ["async", { name: "flatMapAsync", run: (s: Src) => api.flatMapAsync!((x: number) => [x, x], s), read: 3, pulled: 2 }],
+  ...twins("roundRobin", (f, s) => f(s, ints()), { label: "(source first)", read: 3, pulled: 2 }),
+  ...twins("roundRobin", (f, s) => f(ints(), s), { label: "(source second)", read: 3, pulled: 1 }),
+  // interleave pulls a whole round before it yields from it
+  ...twins("interleave", (f, s) => f(s, ints()), { label: "(source first)", read: 1, pulled: 1 }),
+  ...twins("interleave", (f, s) => f(s, ints()), { label: "(source first, 3 items)", read: 3, pulled: 2 }),
+  ...twins("interleave", (f, s) => f(ints(), s), { label: "(source second, 3 items)", read: 3, pulled: 2 }),
   // --- consumers ---
   ...twins("first", (f, s) => f(s), { read: "consumer", pulled: 1 }),
   ...twins("nth", (f, s) => f(s, 2), { read: "consumer", pulled: 3 }),
