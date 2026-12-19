@@ -10,7 +10,7 @@ Since this library's original release, JavaScript gained native **Iterator Helpe
 
 **Async Iterator helpers are not yet shipped** (still TC39 Stage 2 as of this writing), so the async half of this library remains hand-rolled and is where it continues to add the most value — every sync function here has an async dual for exactly this reason. See [docs/discussion/python-itertools.md](./docs/discussion/python-itertools.md) for the full design rationale and a function-by-function comparison to Python's `itertools`.
 
-Requires **Node.js 22.12+** (or an equivalent Iterator-Helpers-capable engine).
+Requires **Node.js 26+** (`engines.node` is `>=26.0.0`; or an equivalent Iterator-Helpers-capable engine).
 
 > **Provenance.** This library has been renamed twice, so its published history spans three names.
 > It started life as [`async-itertools`](https://github.com/johnhenry/async-itertools) (now
@@ -89,8 +89,8 @@ who remap names should keep these distinctions:
 
 This package ships compiled ESM (`"type": "module"`, `dist/*.js` built from
 TypeScript source) — but it's still directly usable from CommonJS. Node's
-native `require(esm)` support (stable and unflagged since **Node 22.12**,
-which is why that's this package's floor) lets `require()` load an ES module
+native `require(esm)` support (stable and unflagged since Node 22.12, so well
+below this package's Node 26 floor) lets `require()` load an ES module
 synchronously:
 
 ```javascript
@@ -580,6 +580,10 @@ The `Async` duals were dropped rather than moved: they only wrapped
 "materialize the source, then run the same sync generator" (these algorithms
 are inherently collect-then-compute, in Python too), so `exhaustAsync` from
 this package plus the sync generator gives the identical result.
+
+The `Combinatorics` enumerators are synchronous and buffer their inputs. A
+dedicated `@johnhenry/combinatorics` package is planned and will take over
+enumeration; it does not exist yet, so use `@johnhenry/math` today.
 
 ## Terminal consumers (`@johnhenry/iteration/consumers`)
 

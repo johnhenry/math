@@ -3,9 +3,12 @@
 npm workspaces monorepo, 5 packages under `packages/` (`math`, `iteration`,
 `combinatorics`, `math-prototype-patch`, `math-sample`), Node >= 26, `node:test` (native TypeScript type
 stripping, no build step needed to run tests), Biome for lint/format,
-orchestrated with plain `npm run <script> --workspaces --if-present` (no
-Turborepo, no per-package registration list — `workspaces: ["packages/*"]`
-picks up every package automatically). Everything here ships pure
+orchestrated by Turborepo (`turbo.json`; the root `build`, `typecheck`,
+`test`, `test:build` and `docs` scripts call `turbo run <task>`, with task
+caching and `^build` dependency ordering), while `check`/`lint`/`format` call
+Biome directly and `examples` is a plain shell loop. There is no per-package
+registration list — `workspaces: ["packages/*"]` picks up every package
+automatically. Everything here ships pure
 TypeScript with zero runtime dependencies; `tsc` is the only build tool, and
 packages build to `dist/` only for publishing — local dev and the example
 scripts can run straight off `src/` via type stripping.
@@ -14,7 +17,8 @@ scripts can run straight off `src/` via type stripping.
 
 ## Workspace structure and build order
 
-There is no dependency-ordering concern between the packages for
+Turborepo's `^build` ordering handles the one internal dependency: there is
+no other dependency-ordering concern between the packages for
 build/test — `math-prototype-patch` is the only one with an internal
 dependency (`@johnhenry/math`), and npm workspaces resolves that via the
 published version range, not the workspace symlink build order:

@@ -26,6 +26,6 @@ The deeper source of truth is [`packages/math/docs/COOKBOOK.md`](../packages/mat
 — every fenced block there runs as a test — and
 [`packages/iteration/docs/`](../packages/iteration/docs).
 
-Note: Node ≥ 22.12. Example 05 needs the explicit `npm run build`
+Note: Node ≥ 26. Example 05 needs the explicit `npm run build`
 (`math-prototype-patch` has no `prepare` script), which `npm run examples`'
 place in CI already guarantees.
