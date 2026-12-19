@@ -2,11 +2,10 @@
 
 # Tutorials
 
-This series of simple tutorials designed to help you easily start off
+Short tutorials to start with. Only the `tee` tutorial is written; the others are placeholders (a title and a link back).
 
-- [Tutorials](#tutorials)
-  - [Transform strings](#transform-strings)
-  - [Transform number sequences](#transform-number-sequences)
-  - [Pause output](#pause-output)
-  - [User input](#user-input)
-  - [Send output to multiple destinations](#send-output-to-multiple-destinations)
+- [Transform strings](./tutorial/strings.md) (title only so far)
+- [Transform number sequences](./tutorial/numbers.md) (title only so far)
+- [Pause output](./tutorial/pause.md) (title only so far)
+- [User input](./tutorial/input.md) (title only so far)
+- [Send output to multiple destinations with tee](./tutorial/tee.md)

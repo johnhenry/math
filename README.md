@@ -10,8 +10,10 @@ The `@johnhenry/math` family: **pure-TypeScript libraries** — zero runtime dep
 
 Per-package, the deepest docs are
 [`packages/math/docs/COOKBOOK.md`](./packages/math/docs/COOKBOOK.md) (every code fence is
-executed as a test) and [`packages/iteration/docs/`](./packages/iteration/docs) (a full Diátaxis
-tree plus a 1100-line reference).
+executed as a test) and [`packages/iteration/docs/`](./packages/iteration/docs) (a Diátaxis-shaped
+tree plus a generated reference). In that tree the installation page, the `tee` tutorial, the
+[migration note](./packages/iteration/docs/migration/0.2.0.md), the Python-`itertools` comparison and the vocabulary
+page are written; the other tutorial, how-to and discussion pages are title-only placeholders.
 
 ## Contents
 
@@ -30,7 +32,7 @@ tree plus a 1100-line reference).
 |---|---|
 | Do exact/symbolic mathematics — complex numbers, rationals, decimals, symbolic calculus, solve/series/LaTeX | [`math`](./packages/math) — everything scalar-math-shaped here builds on it |
 | Do linear algebra over something other than plain floats (GF(7), quaternions, arbitrary rings) | [`math`](./packages/math)'s `Structure<T>` — Gauss-Jordan, matrices and vectors generic over any algebraic structure |
-| Iterate over things lazily, asynchronously, with backpressure or bounded concurrency | [`iteration`](./packages/iteration) — independent of the rest of the family; shipped for years under two earlier names, don't judge it by the `0.0.0` |
+| Iterate over things lazily, asynchronously, with backpressure or bounded concurrency | [`iteration`](./packages/iteration) — independent of the rest of the family; shipped for years under two earlier names; the version number restarted at `0.0.0` when it moved here, so its low number understates its age |
 | Sample a function for plotting (adaptive, gap-aware, off the main thread), with viewport maths, ticks and SVG output | [`math-sample`](./packages/math-sample) — plain `(x) => number` in, `Float64Array` out; no DOM, runs in a Web Worker |
 | Enumerate Cartesian products, permutations and combinations (Python `itertools` order, tuple-typed `product`) | [`combinatorics`](./packages/combinatorics) — generators plus exact `bigint` counts and random access by index; a fair `diagonalProduct` for infinite inputs |
 | Write `(3).add(z)` on plain JS numbers | [`math-prototype-patch`](./packages/math-prototype-patch) — opt-in, collision-checked; read its README's warnings first |
@@ -106,11 +108,12 @@ like some sibling monorepos need), adding a package is close to boilerplate-only
    `node:test`, property-based laws via `fast-check` where the API has algebraic invariants to
    check.
 4. **The one part that isn't boilerplate: deciding whether the package needs an npm dependency on
-   `@johnhenry/math` at all**, and if so pinning it to the current `^0.0.x` line deliberately
-   (`math-prototype-patch` depends on `@johnhenry/math`, `@johnhenry/iteration` does not — it's
+   `@johnhenry/math` at all**, and if so choosing the version range deliberately
+   (`math-prototype-patch` depends on `@johnhenry/math` with `>=0.1.0`; `@johnhenry/iteration` does not — it's
    independent by design). Nothing else in the build needs to know a new package exists:
-   `workspaces: ["packages/*"]` in the root `package.json` and every root script's
-   `--workspaces --if-present` flag pick it up automatically — there is no hardcoded package list
+   `workspaces: ["packages/*"]` in the root `package.json` picks it up, and the root `build`,
+   `typecheck`, `test`, `test:build` and `docs` scripts (`turbo run <task>`) run whatever
+   scripts the package defines — there is no hardcoded package list
    to edit, unlike `math-plus`'s or `optical-artifact-transport`'s monorepos.
 
 Add the row to this README's `## Which package do I want?` and `## Packages` tables, and a

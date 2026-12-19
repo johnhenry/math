@@ -1,5 +1,3 @@
-[↑](../../readme.md)
-
 # Send output to multiple destinations with tee
 
 `teeSync(n)(iterable)` and `teeAsync(n)(iterable)` return `n` independent iterators over one source.

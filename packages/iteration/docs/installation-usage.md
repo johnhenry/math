@@ -1,5 +1,3 @@
-[↑](../readme.md)
-
 # Installation and Usage
 
 - [Installation and Usage](#installation-and-usage)

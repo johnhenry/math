@@ -1,16 +1,15 @@
-[↑](../../readme.md)
-
 # Comparison to Python's Itertools Library
 
 ## Design philosophy
 
 Python's [`itertools`](https://docs.python.org/3/library/itertools.html) is a
-single module of synchronous iterator building blocks — Python has no native
-async iterator protocol equivalent, so there's no "async itertools" to
-compare against on the Python side. That split is this library's actual
-point of divergence from Python: **every function here comes in a sync and
-an async form**, and the async half is the part with no real Python
-counterpart at all.
+single module of synchronous iterator building blocks. Python does have an
+async iterator protocol (`__aiter__`/`__anext__`, `async for`), but its
+standard library ships no async counterpart of `itertools`, so there's
+nothing to compare the async half against on the Python side. That split is
+this library's actual point of divergence from Python: **every function here
+comes in a sync and an async form**, and the async half is the part with no
+Python standard-library counterpart at all.
 
 That split also lines up with where the JavaScript language itself has
 moved since this library's original 2019 release. ES2025 shipped native
@@ -42,12 +41,13 @@ rather than because JavaScript needs it anymore.
 | `chain.from_iterable` | `flattenSync` | `flattenAsync` | single iterable-of-iterables argument; one level only, not recursive |
 | `zip` (builtin, stops at shortest) | `zipSync([a, b])` | `zipAsync([a, b])` | one iterable of iterables plus `{ mode, padding }`, like the native `Iterator.zip`; `mode: "strict"` is Python's `strict=True`; `zipAsync` pulls from every input in parallel each round, not sequentially |
 | `zip_longest` | `zipSync([a, b], { mode: "longest", padding })` | `zipAsync(..., { mode: "longest", padding })` | per-input padding values; `zipLongestSync(fillValue, ...iterables)` is a deprecated wrapper |
-| `islice` | `isliceSync` | `isliceAsync` | same overload shape: `(iterable, stop)` or `(iterable, start, stop, step)` |
+| `islice` | `isliceSync` | `isliceAsync` | same overload shape: `(iterable, stop)` or `(iterable, start, stop, step)`; `null`/`undefined` mean "none"; `start`/`stop` integers `>= 0` (`stop` may be `Infinity`), `step` an integer `>= 1`, else a `RangeError` at the call. The iterable comes first, as in Python |
 | `takewhile` / `dropwhile` | `takeWhileSync` / `dropWhileSync` | `takeWhileAsync` / `dropWhileAsync` | direct ports; predicate-based complements to this library's numeric `take`/`drop` transducers |
 | `compress` | `compressSync` | `compressAsync` | direct port — filters by a parallel boolean iterable rather than a predicate function |
 | `filterfalse` | `rejectSync` (and the `reject` transducer) | `rejectAsync` | the predicate-based complement of `filter`; callbacks are synchronous |
 | `groupby` | `groupBySync` | `groupByAsync` | **diverges** — see below |
 | `pairwise` (3.10+) | `pairwiseSync` | `pairwiseAsync` | — |
+| more-itertools `windowed` | `windowedSync(iterable, n)` | `windowedAsync` | sliding windows of `n`; iterable first (see [argument order](#argument-order)); a `RangeError` at the call unless `n` is an integer `>= 1` |
 | `batched` (3.12+); more-itertools `chunked` | `chunkedSync(size, iterable)` (and the `group` transducer) | `chunkedAsync` | fixed-size chunks, the last may be short; `RangeError` for a `size` that is not an integer `>= 1`; distinct from `groupBySync`/`groupByAsync` below |
 | `accumulate` | `scanSync(fn, init, iterable)` (and the `scan` transducer) | `scanAsync` | emits each running value, not the seed; Python's `initial=` form without the leading seed |
 | `roundrobin` (recipe) | `roundRobinSync(...iterables)` | `roundRobinAsync` | one item from each live input in turn, skipping the ones that ended; the async form pulls one input at a time, in turn |
@@ -56,15 +56,14 @@ rather than because JavaScript needs it anymore.
 | more-itertools `partition` | `partitionSync(pred, iterable)` | `partitionAsync` | eager: returns `[passing, failing]` arrays, buffers the whole source |
 | `range` (builtin) | `rangeSync(start, stop, step)` | `rangeAsync` | half-open, shaped like the Stage 2 `Iterator.range`; `countSync` is the inclusive-bound one |
 | `map` / `filter` (builtins) | native `Iterator.prototype.map/filter/flatMap` | `mapAsync` / `filterAsync` / `flatMapAsync` | no `mapSync`, `filterSync` or `flatMapSync` on purpose: the native helpers cover them and close correctly |
-| more-itertools `unique_everseen` / `distinct` | `uniqueSync` | `uniqueAsync` | there is no `distinctSync`; global dedupe is `unique*`, consecutive-only is the `dedupe` transducer |
+| `unique_everseen` (recipe in Python's `itertools` docs); more-itertools `unique_everseen` / `distinct` | `uniqueSync` | `uniqueAsync` | global, unbounded-memory dedupe by key; there is no `distinctSync`, and consecutive-only is the `dedupe` transducer |
 | `product` | — (moved: `Combinatorics.product` in `@johnhenry/math`) | — | sync only; buffers every input before yielding |
 | `permutations` | — (moved: `Combinatorics.permutations`) | — | `r` optional (defaults to full length) |
 | `combinations` | — (moved: `Combinatorics.combinations`) | — | — |
 | `combinations_with_replacement` | — (moved: `Combinatorics.combinationsWithReplacement`) | — | — |
 | `cycle` | `cycleSync` | `cycleAsync` | buffers a one-shot source (e.g. a generator) on first pass so it can be replayed |
-| `repeat` | `repeatSync` | `repeatAsync` | `times` optional, defaults to infinite |
+| `repeat` | `repeatSync` | `repeatAsync` | `times` optional, defaults to infinite; otherwise an integer `>= 0` (a `RangeError` at the call for anything else) |
 | `starmap` | `starmapSync` | `starmapAsync` | — |
-| *(recipe: `unique_everseen`)* | `uniqueSync` | `uniqueAsync` | not part of Python's core `itertools` module, but a documented recipe in its docs; global, unbounded-memory dedupe by key |
 | `enumerate` (builtin, not `itertools`) | `enumerateSync` | `enumerateAsync` | included here for parity/completeness even though Python's `enumerate` isn't in `itertools` proper |
 | `some`/`every`/`find`/`forEach`/`reduce` (builtin `Iterator.prototype` methods, not `itertools`) | `someSync`/`everySync`/`findSync`/`forEachSync`/`foldSync` | `someAsync`/`everyAsync`/`findAsync`/`forEachAsync`/`foldAsync` | mirrors native ES2025 `Iterator.prototype` terminal methods, extended to async; `fold` is named to avoid colliding with this library's own `reduceSync`/`reduceAsync` (see below) |
 | `min`/`max`/`next` (builtins, not `itertools`) | `minSync`/`maxSync`/`firstSync` | `minAsync`/`maxAsync`/`firstAsync` | `min`/`max` take an optional `key` function, matching Python's builtin argument order; see below for the empty-input divergence |
@@ -117,7 +116,7 @@ enumeration. It does not exist yet.
 
 ### `quantify` avoids colliding with `count`, and `fold` avoids colliding with `reduce`
 
-Two of the "terminal consumer" additions (`src/consumers.mjs`) needed names
+Two of the "terminal consumer" additions (`src/consumers.ts`) needed names
 other than their most obvious ones, because this library already uses those
 names for something else:
 
@@ -130,7 +129,7 @@ names for something else:
   (`quantify` from the itertools docs' recipes section) rather than
   inventing a new one.
 - "Reduce an iterable to one value" would naturally be called `reduce`, but
-  `reduceSync`/`reduceAsync` (`src/iterator-tools.mjs`) already exist and
+  `reduceSync`/`reduceAsync` (`src/iterator-tools.ts`) already exist and
   are *not* a terminal reduce — they're an internal streaming primitive
   used by the transducer machinery that `yield*`s each intermediate result
   rather than returning a single final value. The terminal version is named
@@ -167,11 +166,10 @@ over time.
   (`takeWhileSync`/`takeWhileAsync`) rather than Python's single name — pick
   the one matching your iterable's kind (or check with `isIterable`/
   `isAsyncIterable`/`exhaustable` from the core exports).
-- **Argument order**: the `@johnhenry/iteration/itertools` functions take
-  the predicate/function first and the iterable(s) last, matching Python's `itertools` argument
-  order (e.g. `takeWhileSync(predicate, iterable)`, `starmapSync(fn,
-  iterableOfArgArrays)`), so a Python recipe should translate close to
-  mechanically.
+- **Argument order**: see [Argument order](#argument-order) below. The
+  predicate/function-taking functions (`takeWhileSync(predicate, iterable)`,
+  `starmapSync(fn, iterableOfArgArrays)`) take the function first, as
+  Python's `takewhile` and `starmap` do, but the order is not uniform.
 - **Currying**: the *transducer* functions in `@johnhenry/iteration/transducers`
   (`map`, `filter`, `take`, `drop`, `reject`, `group`, `accumulate`) are
   curried factories meant for composition inside `transduceSync`/
@@ -180,3 +178,19 @@ over time.
   itertools. Don't expect `map(fn)(iterable)` to work the way
   `takeWhileSync(predicate, iterable)` does; transducers need to go through
   `transduceSync`/`transduceAsync`.
+
+## Argument order
+
+The argument order is not one rule, and it does not always match Python:
+
+| Shape | Functions |
+|---|---|
+| function or size first, iterable last | `takeWhileSync(predicate, iterable)`, `dropWhileSync`, `starmapSync(fn, iterable)`, `chunkedSync(size, iterable)`, `scanSync(fn, init, iterable)`, `intersperseSync(separator, iterable)`, `tapSync`, `rejectSync`, `partitionSync(predicate, iterable)`, `mapAsync`/`filterAsync`/`flatMapAsync(fn, iterable)` |
+| iterable first | `isliceSync(iterable, ...)`, `windowedSync(iterable, n)` (and `pairwiseSync`), `compressSync(data, selectors)`, `groupBySync(iterable, key?)`, `cycleSync(iterable)`, `uniqueSync(iterable, key?)`, `enumerateSync(iterable)` |
+| options bag | `zipSync(iterables, { mode, padding })` |
+
+`windowed*` historically takes the iterable first (like `islice`, and like Python's
+`more_itertools.windowed(seq, n)`); the newer flat functions take the function or size first
+(`chunkedSync(size, iterable)`). Python's `itertools.batched(iterable, n)` and more-itertools'
+`chunked(iterable, n)` take the iterable first, so `chunkedSync` is **not** in Python's order. The
+two signatures are kept as they are; the mixed order is a known inconsistency, not a promise.

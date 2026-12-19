@@ -38,6 +38,26 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
   `.github/workflows/release.yml`'s header comment for what changed in dist-tag (`rc`/`latest`)
   handling. JSR dual-publishing is unaffected.
 
+### `@johnhenry/iteration` 0.2.0 (breaking, 0.x)
+
+Full upgrade note with before and after: [`packages/iteration/docs/migration/0.2.0.md`](./packages/iteration/docs/migration/0.2.0.md).
+
+- Breaking: `zipSync` / `zipAsync` take `zipSync([a, b], { mode, padding })`; the old positional call throws and a
+  one-argument call is re-read as a list of inputs. Closing one `teeSync` / `teeAsync` branch no longer closes the
+  source until every branch has closed. `take(n)` stops after its nth item (new `HALT_AFTER`), and
+  `transducePush(...).halted` turns `true` on that push. Sizes and counts (`take`, `drop`, `group`, `windowed`, `chunked`,
+  `count`, `range`, `islice`, `repeat`, `tee`) throw a `RangeError` at the call.
+- Added: `chunked`, `scan`, `intersperse`, `tap`, `reject`, `roundRobin`, `interleave`, `partition`, `range`, `zipKeyed`,
+  `mapAsync` / `filterAsync` / `flatMapAsync`, the transducers `takeWhile`, `dropWhile`, `flatMap`, `cat`, `window`,
+  `distinct`, `enumerate`, `scan`, `fromTransducer`, and `isIterable` / `isAsyncIterable` (`isIterator` /
+  `isAsyncIterator` are deprecated aliases).
+- Fixed: `require("@johnhenry/iteration")` works from CommonJS; `first`, `nth`, `islice`, `dropWhile` and `groupBy` close
+  their source; the eager time and combine pumps yield to the event loop so timers fire; `reduceSync` / `reduceAsync`
+  drain emissions in linear time.
+- Documentation: migration note, one table of native Iterator Helpers status as of Node 26.12, an "Argument validation"
+  section, "Related packages", a vocabulary page (chunk, window, partition, scan), the argument-order inconsistency
+  stated plainly, a corrected "Releasing" section, and a generated reference with a freshness test.
+
 ### Documentation
 
 - Root README: added the CI/license badge row and a literal `Full

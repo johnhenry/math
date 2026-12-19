@@ -32,6 +32,42 @@ const checkSize = (name: string, value: unknown, min: number): void => {
   );
 };
 
+/** Throw a RangeError unless `value` is an integer >= `min`, or `Infinity` when `allowInfinity` is set. */
+const checkCount = (name: string, label: string, value: unknown, min: number, allowInfinity: boolean): void => {
+  if (
+    typeof value === "number" &&
+    ((Number.isInteger(value) && value >= min) || (allowInfinity && value === Infinity))
+  ) {
+    return;
+  }
+  throw new RangeError(
+    `${name}: ${label} must be an integer >= ${min}${allowInfinity ? " or Infinity" : ""}, got ${
+      typeof value === "bigint" ? `${value}n` : typeof value === "string" ? JSON.stringify(value) : String(value)
+    }`,
+  );
+};
+
+/**
+ * Normalize islice's `(stop)`, `(start, stop)` or `(start, stop, step)` arguments (`null` and `undefined` mean
+ * "none") and validate them: `start >= 0`, `stop >= 0` or `Infinity`, `step >= 1`, all integers.
+ * @ignore
+ */
+const isliceBounds = (args: Array<number | null | undefined>): { start: number; stop: number; step: number } => {
+  let start: number | null | undefined = 0;
+  let stop: number | null | undefined = Infinity;
+  let step: number | null | undefined = 1;
+  if (args.length === 1) [stop] = args;
+  else if (args.length === 2) [start, stop] = args;
+  else if (args.length >= 3) [start, stop, step] = args;
+  start ??= 0;
+  stop ??= Infinity;
+  step ??= 1;
+  checkCount("islice", "start", start, 0, false);
+  checkCount("islice", "stop", stop, 0, true);
+  checkCount("islice", "step", step, 1, false);
+  return { start, stop, step };
+};
+
 /**
  * Yield items while predicate holds; stop (without consuming further) at
  * the first item that fails it. Predicate-based complement to the
@@ -317,14 +353,18 @@ export async function* cycleAsync<T>(iterable: AsyncIterable<T> | Iterable<T>): 
 }
 
 /**
- * Yield `value` repeatedly, `times` times (default infinite).
+ * Yield `value` repeatedly, `times` times (default infinite). `times` must be an integer `>= 0` or
+ * `Infinity`: a `RangeError` is thrown at the call otherwise.
  * @kind function
  * @name repeatSync
  */
-export function* repeatSync<T>(value: T, times = Infinity): Generator<T> {
-  for (let i = 0; i < times; i++) {
-    yield value;
-  }
+export function repeatSync<T>(value: T, times = Infinity): Generator<T> {
+  checkCount("repeat", "times", times, 0, true);
+  return (function* () {
+    for (let i = 0; i < times; i++) {
+      yield value;
+    }
+  })();
 }
 
 /**
@@ -332,10 +372,13 @@ export function* repeatSync<T>(value: T, times = Infinity): Generator<T> {
  * @kind function
  * @name repeatAsync
  */
-export async function* repeatAsync<T>(value: T, times = Infinity): AsyncGenerator<T> {
-  for (let i = 0; i < times; i++) {
-    yield value;
-  }
+export function repeatAsync<T>(value: T, times = Infinity): AsyncGenerator<T> {
+  checkCount("repeat", "times", times, 0, true);
+  return (async function* () {
+    for (let i = 0; i < times; i++) {
+      yield value;
+    }
+  })();
 }
 
 /**
@@ -473,25 +516,24 @@ export function zipLongestAsync<T, F>(
  * `isliceSync(iterable, start, stop, step)`. `step` has no native
  * fast-path, so both sync and async are hand-rolled uniformly rather
  * than branching between a native-composed common case and a fallback.
+ *
+ * `null` and `undefined` mean "none" (start `0`, stop `Infinity`, step `1`). `start` and `stop` must be
+ * integers `>= 0` (`stop` may be `Infinity`) and `step` an integer `>= 1`: a `RangeError` is thrown at
+ * the call otherwise.
  * @kind function
  * @name isliceSync
  */
-export function* isliceSync<T>(iterable: Iterable<T>, ...args: Array<number | null | undefined>): Generator<T> {
-  let start = 0,
-    stop: number | null | undefined = Infinity,
-    step = 1;
-  if (args.length === 1) [stop] = args;
-  else if (args.length === 2) [start, stop] = args as [number, number];
-  else if (args.length >= 3) [start, stop, step] = args as [number, number, number];
-  if (stop == null) stop = Infinity;
-  if (step < 1) throw new RangeError("islice step must be >= 1");
-  if (stop <= 0) return;
-  let i = 0;
-  for (const item of iterable) {
-    if (i >= start && (i - start) % step === 0) yield item;
-    // Test the bound before pulling again; leaving the loop closes the source.
-    if (++i >= stop) return;
-  }
+export function isliceSync<T>(iterable: Iterable<T>, ...args: Array<number | null | undefined>): Generator<T> {
+  const { start, stop, step } = isliceBounds(args);
+  return (function* () {
+    if (stop <= 0) return;
+    let i = 0;
+    for (const item of iterable) {
+      if (i >= start && (i - start) % step === 0) yield item;
+      // Test the bound before pulling again; leaving the loop closes the source.
+      if (++i >= stop) return;
+    }
+  })();
 }
 
 /**
@@ -499,25 +541,20 @@ export function* isliceSync<T>(iterable: Iterable<T>, ...args: Array<number | nu
  * @kind function
  * @name isliceAsync
  */
-export async function* isliceAsync<T>(
+export function isliceAsync<T>(
   iterable: AsyncIterable<T> | Iterable<T>,
   ...args: Array<number | null | undefined>
 ): AsyncGenerator<T> {
-  let start = 0,
-    stop: number | null | undefined = Infinity,
-    step = 1;
-  if (args.length === 1) [stop] = args;
-  else if (args.length === 2) [start, stop] = args as [number, number];
-  else if (args.length >= 3) [start, stop, step] = args as [number, number, number];
-  if (stop == null) stop = Infinity;
-  if (step < 1) throw new RangeError("islice step must be >= 1");
-  if (stop <= 0) return;
-  let i = 0;
-  for await (const item of iterable) {
-    if (i >= start && (i - start) % step === 0) yield item;
-    // Test the bound before pulling again; leaving the loop closes the source.
-    if (++i >= stop) return;
-  }
+  const { start, stop, step } = isliceBounds(args);
+  return (async function* () {
+    if (stop <= 0) return;
+    let i = 0;
+    for await (const item of iterable) {
+      if (i >= start && (i - start) % step === 0) yield item;
+      // Test the bound before pulling again; leaving the loop closes the source.
+      if (++i >= stop) return;
+    }
+  })();
 }
 
 // ---------------------------------------------------------------------------------------------

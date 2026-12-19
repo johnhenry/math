@@ -6,9 +6,29 @@ The module standardizes a core set of fast, memory efficient tools that are usef
 
 ### Native Iterator Helpers interop
 
-Since this library's original release, JavaScript gained native **Iterator Helpers** (`Iterator.prototype.map/filter/take/drop/flatMap/reduce/toArray/forEach/some/every/find`, `Iterator.from`, shipped as ES2025 in Node 22+ and current Chrome/Firefox/Safari) — covering much of this library's original *synchronous* transformation story directly in the language. Where a sync function here is fully covered by a native helper, its implementation leans on `Iterator.from(iterable)` rather than a hand-rolled generator.
+Since this library's original release, JavaScript gained native **Iterator Helpers** (`Iterator.prototype.map/filter/take/drop/flatMap/reduce/toArray/forEach/some/every/find`, `Iterator.from`, shipped as ES2025 in Node 22+ and current Chrome/Firefox/Safari), covering much of this library's original *synchronous* transformation story directly in the language. Where a sync function here is fully covered by a native helper, its implementation leans on `Iterator.from(iterable)` rather than a hand-rolled generator.
 
-**Async Iterator helpers are not yet shipped** (still TC39 Stage 2 as of this writing), so the async half of this library remains hand-rolled and is where it continues to add the most value — every sync function here has an async dual for exactly this reason. See [docs/discussion/python-itertools.md](./docs/discussion/python-itertools.md) for the full design rationale and a function-by-function comparison to Python's `itertools`.
+**Async Iterator helpers are not shipped** (no `AsyncIterator` global, and no `map` on async iterators, in Node 26.12), so the async half of this library remains hand-rolled and is where it continues to add the most value; every sync function here has an async dual for exactly this reason. See [docs/discussion/python-itertools.md](./docs/discussion/python-itertools.md) for the full design rationale and a function-by-function comparison to Python's `itertools`.
+
+#### Native Iterator Helpers status (as of Node 26.12)
+
+Checked with `node -e` on Node 26.12.1. "Native" means present on `Iterator` or `Iterator.prototype` in that release.
+
+| Feature | Native in Node 26.12 | What this package does |
+| --- | --- | --- |
+| `Iterator.concat` | yes | ships its own `concatSync` / `concatAsync` (also `chainSync` / `chainAsync`), written by hand; it never calls the native method, and the async form has no native counterpart |
+| `Iterator.zip`, `Iterator.zipKeyed` | **no** | ships its own `zipSync` / `zipAsync` and `zipKeyedSync` / `zipKeyedAsync`, shaped like the proposed `Iterator.zip(iterables, { mode, padding })`; it never calls a native one (the conformance test compares with it when an engine has it) |
+| `Iterator.range` | **no** | ships its own `rangeSync` / `rangeAsync`, shaped like the proposal |
+| `Iterator.prototype.chunks`, `.windows` | **no** | ships `chunkedSync` / `chunkedAsync` and `windowedSync` / `windowedAsync` (and the `group` and `window` transducers) |
+| `Iterator.prototype.includes`, `.join` | **no** | no equivalent function; `someSync(x => x === v, it)` and `[...it].join()` do the job |
+| `Iterator.prototype.map`, `filter`, `take`, `drop`, `flatMap` | yes | sync: no `mapSync` / `filterSync` / `flatMapSync` on purpose, use the native methods. Async: `mapAsync`, `filterAsync`, `flatMapAsync` are here (the `take` / `drop` transducers cover both) |
+| `Iterator.prototype.reduce`, `toArray`, `forEach`, `some`, `every`, `find` | yes | sync: `foldSync`, `exhaustSync`, `forEachSync`, `someSync`, `everySync`, `findSync` mirror them (they accept any iterable, not only an iterator). Async: `foldAsync`, `exhaustAsync`, `forEachAsync`, `someAsync`, `everyAsync`, `findAsync`. (`reduceSync` / `reduceAsync` here are the streaming primitive under the transducers, not the native `reduce`) |
+| `Iterator.from` | yes | used internally by some sync functions |
+| `Iterator.prototype[Symbol.dispose]` | yes | not used: closing is done with `return()`, so generator `finally` blocks run in every engine |
+| `AsyncIterator` helpers (`map`, `toArray`, ...) | **no** | everything async is hand-rolled |
+
+When an engine gains one of the missing features, this package keeps its own implementation: its closing and
+pull-count behavior is tested against a harness, and the signatures above are already the proposals' shape.
 
 Requires **Node.js 26+** (`engines.node` is `>=26.0.0`; or an equivalent Iterator-Helpers-capable engine).
 
@@ -20,6 +40,21 @@ Requires **Node.js 26+** (`engines.node` is `>=26.0.0`; or an equivalent Iterato
 > via `git subtree`. It now ships as **`@johnhenry/iteration`** from the
 > [`johnhenry/math`](https://github.com/johnhenry/math) monorepo, restarted at `0.0.0` under the
 > new scoped name — the version number is fresh, the code and its lineage are not.
+
+## What's new in 0.2.0
+
+Several breaking changes: **see the [migration note](./docs/migration/0.2.0.md)** for every one, with
+before and after. In short:
+
+- `zipSync` / `zipAsync` take `zipSync([a, b], { mode, padding })`; the old positional call throws, and a
+  one-argument call is re-read as a list of inputs. New `zipKeyedSync` / `zipKeyedAsync`.
+- Closing one `teeSync` / `teeAsync` branch no longer closes the source until every branch has closed.
+- `take(n)` stops after its nth item (new `HALT_AFTER`), so it pulls `n` items, not `n + 1`;
+  `transducePush(...).halted` turns `true` on that push.
+- Sizes and counts throw a `RangeError` at the call ([Argument validation](#argument-validation)).
+- New: `chunked`, `scan`, `intersperse`, `tap`, `reject`, `roundRobin`, `interleave`, `partition`, `range`,
+  `mapAsync` / `filterAsync` / `flatMapAsync`, six transducers, `fromTransducer`, `isIterable`.
+- `require("@johnhenry/iteration")` works from CommonJS.
 
 ## What's new in 0.0.1
 
@@ -107,7 +142,7 @@ npm install @johnhenry/iteration
 
 ## Production
 
-Generally, you'll use this library to transform existing iterators; but we provide a number of differerent methods to create iterators as well.
+Generally, you'll use this library to transform existing iterators; but we provide a number of different methods to create iterators as well.
 
 ### `emptySync` & `emptyAsync`
 
@@ -309,7 +344,7 @@ that can be applied.
 
 ### `map`
 
-Similiar to [Array.prototype.map](),
+Similar to [Array.prototype.map](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/map),
 maps items with a given transformation function.
 
 ```javascript
@@ -326,7 +361,7 @@ for (const x of transduceSync(addOne, abs)([-3, -2, -1, 0, 1, 2, 3])) {
 
 ### `filter`
 
-Similiar to [Array.prototype.filter](),
+Similar to [Array.prototype.filter](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/filter),
 filters items that do not match a given predicate
 
 ```javascript
@@ -376,7 +411,8 @@ for (const x of transduceSync(triplet)([1, 2, 3, 4, 5, 6, 7])) {
 
 ### `take`
 
-Take only the first N items and drop the rest (see 'drop').
+Take only the first N items and drop the rest (see 'drop'). It reads exactly `N` items from the source
+(see [Stopping early](#stopping-early-halt-and-halt_after)).
 
 ```javascript
 import { take } from "@johnhenry/iteration/transducers";
@@ -603,7 +639,9 @@ iterator, for code that receives values by callback (an event handler, a
 wire in a dataflow graph). It returns `{ step(value), complete(), halted }`:
 `step` returns the items that value emitted, `complete()` flushes stateful
 transducers (such as a trailing partial `group`), and `halted` turns true
-once a transducer returns `HALT`.
+once the pipeline has stopped: right after the push that emitted the last item
+`take(n)` allows (that push still returns its items), or after a push where a
+step returned `HALT`.
 
 ```javascript
 import { transducePush, transducers } from "@johnhenry/iteration";
@@ -651,7 +689,7 @@ dropped items out:
   through. A custom stateful transducer takes part by setting `held` and `drop`
   on its step (as it does `complete`) and calling the inner step's.
 
-It uses the same composition order, `.complete` flush and `HALT` as
+It uses the same composition order, `.complete` flush, `HALT` and `HALT_AFTER` as
 `transduceSync`: pushing every item of `xs` and then calling `complete()`
 returns exactly what `transduceSync(...)(xs)` yields. What it does **not**
 do:
@@ -660,16 +698,21 @@ do:
   and returns its output. There is no async variant; a transducer is pure.
 - After `HALT`, or after `complete()`, `step` ignores its value and returns
   `[]`; it does not throw. `complete()` is idempotent.
-- Like `transduceSync`, it drops what the halting step emitted.
+- Like `transduceSync`, it drops what a step that returns `HALT` emitted. A step that marks its
+  buffer with `HALT_AFTER` (as `take` does on its nth item) keeps what it emitted: `step` returns
+  those items and `halted` is `true` after that push.
 
 ### Early termination: `HALT`
 
-A step may return the `HALT` sentinel to stop consumption of the source —
-this is how `take` works. Renamed from the misspelled `HAULT` in 2.0;
-`HAULT` is still exported as a deprecated alias of the same symbol.
+A step may return the `HALT` sentinel to stop consumption of the source and
+discard what that step emitted. To stop *after* emitting (this is how `take`
+works), mark the buffer with `HALT_AFTER` instead: see
+[Stopping early](#stopping-early-halt-and-halt_after). Renamed from the
+misspelled `HAULT` in 2.0; `HAULT` is still exported as a deprecated alias of
+the same symbol.
 
 ```javascript
-import { HALT } from "@johnhenry/iteration";
+import { HALT, HALT_AFTER } from "@johnhenry/iteration";
 ```
 
 ### The step protocol (writing custom transducers)
@@ -712,8 +755,12 @@ does.
 Flat, non-curried building blocks mirroring functions from Python's
 [`itertools`](https://docs.python.org/3/library/itertools.html) module —
 unlike the transducer factories above, these take the iterable(s) directly
-and return a generator, matching Python's argument order. Each has a sync
-and async form. See
+and return a generator. Each has a sync and async form. The argument order is
+not uniform: `windowedSync(iterable, n)` and `isliceSync(iterable, ...)` take the
+iterable first, while the newer flat functions take the function or size first
+(`chunkedSync(size, iterable)`, `takeWhileSync(predicate, iterable)`). Python's
+`batched(iterable, n)` takes the iterable first, so `chunkedSync` is not in
+Python's order. See [Argument order](./docs/discussion/python-itertools.md#argument-order). See
 [docs/discussion/python-itertools.md](./docs/discussion/python-itertools.md)
 for the full comparison table and documented design divergences.
 
@@ -846,6 +893,28 @@ Number ranges must stay within `Number.MAX_SAFE_INTEGER` in magnitude (`start`, 
 `step`): beyond it consecutive values would repeat (`2 ** 53 + 1 === 2 ** 53`), so the call throws a
 `RangeError`. Use bigints for big ranges: `[...rangeSync(2n ** 53n, 2n ** 53n + 4n)]`. A `-0` is never
 yielded (`rangeSync(-0, 2)` starts at `0`).
+
+## Argument validation
+
+One rule for sizes, counts and bounds: an argument that is not valid throws a **`RangeError` at the call**,
+before the first item is pulled (not at the first `next()`, and never by silently yielding nothing, the wrong
+number of items, or forever).
+
+| Function | Valid | Notes |
+| --- | --- | --- |
+| `take(n)`, `drop(n)` | integer `>= 0`, or `Infinity` | thrown when the transducer is created |
+| `group(n)`, `chunkedSync` / `chunkedAsync(size, it)` | integer `>= 1` | `Infinity` is not accepted |
+| `window(size, every)`, `windowedSync` / `windowedAsync(it, n)`, `pairwise*` | integer `>= 1` | |
+| `isliceSync` / `isliceAsync(it, start, stop, step)` | `start`, `stop` integer `>= 0` (`stop` may be `Infinity`); `step` integer `>= 1` | `null` and `undefined` mean "none" (`isliceSync(it, null, null, 2)`) |
+| `repeatSync` / `repeatAsync(value, times)` | integer `>= 0`, or `Infinity` | `undefined` (the default) is `Infinity` |
+| `teeSync` / `teeAsync(num)` | integer `>= 1` | there is no default |
+| `countSync` / `countAsync` (and `Big`) | `inc` positive and finite | a wrong type for `inc` is a `TypeError` |
+| `rangeSync` / `rangeAsync` | finite, non-zero step; number bounds within `Number.MAX_SAFE_INTEGER` | mixing numbers and bigints is a `TypeError` |
+
+A string, a bigint, `NaN`, a fraction and a negative number are all invalid wherever an integer is
+required. These functions are plain functions that validate and then return a generator, so they are not
+generator functions themselves (`windowedSync.constructor.name` is `"Function"`). The enumerators in
+`@johnhenry/combinatorics` follow a different rule, see [Related packages](#related-packages).
 
 ## Combinatorics — moved to `@johnhenry/math`
 
@@ -1227,10 +1296,10 @@ new names say what they do. The old names keep working.
 
 ### `exhaust` & `exhaustSync` & `exhaustAsync`
 
-Exhaust all items from iterator — this library's "collect to an array"
+Exhaust all items from an iterable into an array: this library's "collect to an array"
 (`toArray`) operation; see [Terminal consumers](#terminal-consumers-johnhenryiterationconsumers)
 for other ways to resolve an iterable to a single value.
-Warning: Initial object may have items removed
+Warning: a one-shot source (a generator) is used up; an array can be read again.
 
 ```javascript
 import { exhaust, exhaustSync, exhaustAsync } from "@johnhenry/iteration";
@@ -1240,16 +1309,23 @@ const aIterator = (async function* () {
   yield 5;
   yield 6;
 })();
-const oneTwoThree = exhaust(iterator); //[1,2,3]
-const fourFiveSix = await exhaust(iterator); //[4,5,6]
-const oneTwoThreeB = exhaustSync(iterator); //[1,2,3]
-const fourFiveSixB = await exhaustAsync(iterator); //[]
+const oneTwoThree = exhaust(iterator); // [1, 2, 3]
+const oneTwoThreeB = exhaustSync(iterator); // [1, 2, 3]  (an array can be read again)
+const fourFiveSix = await exhaust(aIterator); // [4, 5, 6]
+const again = await exhaustAsync(aIterator); // []  (the generator was used up by the line above)
 ```
 
 ### `teeSync` & `teeAsync`
 
 Tee iterator onto n other iterators
 Warning: Initial object may be emptied
+
+**Changed in 0.2.0:** closing one branch (`return()`, or a `break` out of a loop over it) no longer closes the
+source. The source is closed once, when every branch has closed, and never when it ended or threw by itself.
+Before, `[a, b] = teeSync(2)(source); a.return()` closed the source and silently truncated `b`; code that
+relied on one branch to close the source must now close every branch. `num` must be an integer `>= 1`.
+See the [migration note](./docs/migration/0.2.0.md#teesync-and-teeasync-the-source-closes-when-every-branch-has-closed)
+and the [tee tutorial](./docs/tutorial/tee.md).
 
 ```javascript
 import { teeAsync, transduceAsync, transducers } from "@johnhenry/iteration";
@@ -1376,30 +1452,37 @@ const source = new EventSource(/*sse url*/);
 withEmitter(c, source);
 ```
 
+## Related packages
+
+- **`@johnhenry/combinatorics`** lives in the same repository, as `packages/combinatorics`; see its README.
+  It enumerates products, permutations and combinations lazily as plain generators. The two follow different
+  rules for invalid arguments: here, an invalid size or count throws a `RangeError` at the call; there, an
+  invalid `r` or index yields an empty sequence, `undefined` or `0n` instead of throwing. Read each
+  package's README for its rule rather than assuming one from the other.
+- **[`@johnhenry/math`](../math)** has the counting functions (`binomial`, `permutationsCount`, and so on)
+  and the original `Combinatorics` enumerators. Its counts throw a `RangeError` for invalid arguments.
+- **[`@johnhenry/temporals`](https://github.com/johnhenry/temporals)** `Seq` is a *re-iterable* lazy sequence:
+  each pass starts over. Everything in this package consumes a *one-shot* iterable (a generator is used up
+  by one pass; `teeSync` / `teeAsync` and `cycleSync` are how to read one source more than once).
+
+The names for chunking, windowing and partitioning differ between these libraries; see the
+[vocabulary page](./docs/discussion/vocabulary.md).
+
 ## Releasing
 
-`@johnhenry/iteration` publishes as part of the `johnhenry/math` monorepo, via
-that repo's root [Changesets](https://github.com/changesets/changesets) flow
-(`.github/workflows/release.yml`), not a standalone per-package workflow:
+`@johnhenry/iteration` publishes as part of the `johnhenry/math` monorepo, through that repo's root
+[Changesets](https://github.com/changesets/changesets) flow (`.github/workflows/release.yml`), not a
+standalone per-package workflow. You do not bump `version` by hand.
 
-1. Bump `version` in `package.json` and describe the change with
-   `npm run changeset` (run from the `math` repo root), or bump it directly
-   in a PR that includes a changeset.
-2. Merge to `main`; the root release workflow opens or updates a
-   "chore: version packages" PR.
-3. Merge that PR. The workflow verifies (typecheck, check, test, build,
-   test:build) and publishes every workspace package whose version isn't yet
-   on npm — idempotent, so re-running (including manual `workflow_dispatch`)
-   is safe.
+1. Describe the change with `npm run changeset` from the `math` repo root (choose `@johnhenry/iteration` and
+   a bump level) and commit the generated file under `.changeset/` with the PR.
+2. Merge to `main`. The release workflow opens or updates a "chore: version packages" PR that applies the
+   version bumps and changelog entries.
+3. Merge that PR. The workflow verifies (typecheck, check, test, build, test:build) and publishes every
+   workspace package whose version is not yet on npm, so re-running it (including a manual
+   `workflow_dispatch`) is safe.
 
-See the root [README](../../README.md#releasing) for the full flow. The
-`scripts/npm-publish-if-new.mjs` script in this package's own directory
-predates the monorepo merge and is not what the current release workflow
-uses.
-
-Requires the **`NPM_TOKEN`** repository secret — a granular automation token
-with write access to this package:
-
-```bash
-gh secret set NPM_TOKEN --repo johnhenry/math
-```
+Publishing uses npm trusted publishing (GitHub OIDC): there is no npm token or repository secret, and the
+package lists `johnhenry/math` and `release.yml` as its trusted publisher. See the root
+[README](../../README.md#releasing) for the full flow. (`scripts/npm-publish-if-new.mjs` in this package
+predates the monorepo and is not used by the release workflow.)
