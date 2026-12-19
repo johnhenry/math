@@ -98,8 +98,14 @@ export function transduceAsync(
   ...functions: Array<Transducer<any, any>>
 ): (itemCollection: AsyncIterable<unknown> | Iterable<unknown>, options?: SignalOptions) => AsyncGenerator<unknown>;
 export function transduceAsync(...functions: Array<Transducer<any, any>>) {
-  return (itemCollection: AsyncIterable<unknown> | Iterable<unknown>, { signal }: SignalOptions = {}) =>
-    reduceAsync(signal ? abortable(itemCollection, signal) : itemCollection, composeFunctions(...functions)(emit), []);
+  return (itemCollection: AsyncIterable<unknown> | Iterable<unknown>, { signal }: SignalOptions = {}) => {
+    const step = composeFunctions(...functions)(emit);
+    // A pipeline that is done before its first item (take(0)) pulls nothing, so there is
+    // nothing to abort; hand the source itself to reduceAsync, which closes it. Wrapping it
+    // in the (unstarted) abortable generator would leave it open.
+    const source = signal && !step[HALT_AFTER] ? abortable(itemCollection, signal) : itemCollection;
+    return reduceAsync(source, step, []);
+  };
 }
 
 /**
@@ -265,7 +271,10 @@ export function transducePush(...functions: Array<Transducer<any, any>>): PushTr
     complete() {
       if (completed) return [];
       completed = true;
-      return step.complete ? step.complete([]) : [];
+      if (!step.complete) return [];
+      const out = step.complete([]);
+      delete (out as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER];
+      return out;
     },
     held() {
       return step.held ? step.held() : [];

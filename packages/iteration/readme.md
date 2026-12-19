@@ -229,6 +229,12 @@ need no change: push onto the buffer and return it, or return `HALT`, as
 before. A step that emits several items per input (like `interpose`) must
 not drop the mark when it appends after the inner step has set it.
 
+The mark that `take(0)` puts on the step function itself ("done before the
+first item") is forwarded by the built-in transducers only. A transducer you
+write that wraps `take(0)` (or any step that returns a new function) does not
+forward it: the source is then pulled once and the pipeline halts on that
+item, the same as `take` behaved before `HALT_AFTER`.
+
 `take(n)`, `drop(n)` and `group(n)` throw a `RangeError` when the size is not
 an integer `>= 0` (`group`: `>= 1`; `Infinity` is accepted by `take` and
 `drop` only). The error is thrown when the transducer is created.
