@@ -759,8 +759,10 @@ compressSync(["a", "b", "c", "d"], [1, 0, 1, 0]); // yields 'a', 'c'
 
 Derived from the transducers above with `fromTransducer`, so the driver owns closing and pull counts
 (the source is closed on early exit and when a callback throws, and never when its own `next()`
-threw). The Async twins take sync or async iterables. Callbacks are synchronous, except that
-`mapAsync` awaits the value `fn` returns.
+threw). The Async twins take sync or async iterables. Callbacks of the Sync twins are synchronous. In
+the Async twins, `mapAsync`, `filterAsync`, `rejectAsync` and `partitionAsync` await what the callback
+returns, so an `async` predicate works (`filterAsync(async (x) => x > 2, [1, 2, 3, 4])` yields `3, 4`);
+`tapAsync` and `flatMapAsync` callbacks stay synchronous.
 
 ```javascript
 import {
@@ -779,6 +781,10 @@ for await (const x of mapAsync(async (x, i) => x * i, asyncSource)) {}
 - `chunkedSync(size, iterable)` throws a `RangeError` at the call unless `size` is an integer `>= 1`.
   `windowedSync(iterable, n)` checks `n` the same way (it used to yield forever for `0` and nothing
   for `-1`, `1.5` or `NaN`).
+- `windowedSync`/`windowedAsync`, `countSync`/`countAsync` (and the `Big` forms), `chunked*` and
+  `range*` are plain functions that validate their arguments at the call and return a generator. They are
+  not generator functions themselves (`windowedSync.constructor.name` is `Function`), though what they
+  return is a generator.
 - **No `mapSync`, `filterSync`, `flatMapSync`**: native `Iterator.prototype.map/filter/flatMap` already
   do that and close their source correctly. The async helpers are not shipped yet, so `mapAsync`,
   `filterAsync` and `flatMapAsync` are here, with the native shape (`fn(item, index)`).
@@ -835,6 +841,11 @@ rangeSync(0, Infinity); // infinite
 A step that points away from `stop` yields nothing. A step of `0`, `NaN` or an infinite step, `NaN`
 bounds and an infinite `start` throw a `RangeError` at the call; mixing numbers and bigints throws a
 `TypeError` (a bigint `start` may take an infinite `stop`).
+
+Number ranges must stay within `Number.MAX_SAFE_INTEGER` in magnitude (`start`, a finite `stop` and
+`step`): beyond it consecutive values would repeat (`2 ** 53 + 1 === 2 ** 53`), so the call throws a
+`RangeError`. Use bigints for big ranges: `[...rangeSync(2n ** 53n, 2n ** 53n + 4n)]`. A `-0` is never
+yielded (`rangeSync(-0, 2)` starts at `0`).
 
 ## Combinatorics — moved to `@johnhenry/math`
 

@@ -533,6 +533,7 @@ describe("review fixes", () => {
       [1, 2],
     ]);
     // a thenable that is not a Promise, and a predicate that resolves to a falsy value
+    // biome-ignore lint/suspicious/noThenProperty: a deliberate non-Promise thenable
     const thenable = (x: number) => ({ then: (resolve: (v: boolean) => void) => resolve(x % 2 === 0) });
     assert.deepEqual(await collect(filterAsync(thenable, [1, 2, 3, 4])), [2, 4]);
     assert.deepEqual(await collect(filterAsync(async (_x, i) => i % 2 === 0, ["a", "b", "c"])), ["a", "c"]);

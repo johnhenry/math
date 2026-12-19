@@ -638,7 +638,7 @@ export function rejectSync<T>(predicate: (item: T) => unknown, iterable: Iterabl
 }
 
 /**
- * Asynchronous dual of rejectSync. `predicate` is synchronous: a returned promise counts as truthy.
+ * Asynchronous dual of rejectSync. `predicate` may be async: its result is awaited, like `mapAsync`.
  * @kind function
  * @name rejectAsync
  */
@@ -646,7 +646,25 @@ export function rejectAsync<T>(
   predicate: (item: T) => unknown,
   iterable: AsyncIterable<T> | Iterable<T>,
 ): AsyncGenerator<T> {
-  return fromTransducer(transducers.reject<T>(predicate as (item: T) => boolean)).async(iterable);
+  if (typeof predicate !== "function") throw new TypeError("rejectAsync: expected a function as the first argument");
+  return filterAwaiting((item) => predicate(item), false, iterable);
+}
+
+/**
+ * The generator under `filterAsync` and `rejectAsync`: keeps the items whose awaited predicate result
+ * is `keepWhen`. A `for await` loop owns closing: the source is closed on early exit and when the
+ * predicate throws or rejects, and not when its own `next()` threw.
+ * @ignore
+ */
+async function* filterAwaiting<T>(
+  predicate: (item: T, index: number) => unknown,
+  keepWhen: boolean,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): AsyncGenerator<T> {
+  let index = 0;
+  for await (const item of iterable) {
+    if (Boolean(await predicate(item, index++)) === keepWhen) yield item;
+  }
 }
 
 /**
@@ -670,7 +688,8 @@ export function mapAsync<T, U>(
 
 /**
  * Async `filter`, shaped like the native `Iterator.prototype.filter`: `predicate(item, index)`. The
- * predicate is synchronous. There is no `filterSync`: use the native helper.
+ * predicate may be async: its result is awaited, like `mapAsync`. There is no `filterSync`: use the
+ * native helper.
  * @kind function
  * @name filterAsync
  * @param predicate decides whether an item is yielded
@@ -689,8 +708,7 @@ export function filterAsync<T>(
   iterable: AsyncIterable<T> | Iterable<T>,
 ): AsyncGenerator<T> {
   if (typeof predicate !== "function") throw new TypeError("filterAsync: expected a function as the first argument");
-  let index = 0;
-  return fromTransducer(transducers.filter<T>((item) => Boolean(predicate(item, index++)))).async(iterable);
+  return filterAwaiting(predicate, true, iterable);
 }
 
 /**
@@ -908,8 +926,8 @@ export function partitionSync<T>(predicate: (item: T) => unknown, iterable: Iter
 }
 
 /**
- * Asynchronous dual of partitionSync: a promise of `[passing, failing]`. Eager. `predicate` is
- * synchronous.
+ * Asynchronous dual of partitionSync: a promise of `[passing, failing]`. Eager. `predicate` may be
+ * async: its result is awaited.
  * @kind function
  * @name partitionAsync
  */
@@ -927,7 +945,7 @@ export async function partitionAsync<T>(
 ): Promise<[T[], T[]]> {
   const passing: T[] = [];
   const failing: T[] = [];
-  for await (const item of iterable) (predicate(item) ? passing : failing).push(item);
+  for await (const item of iterable) ((await predicate(item)) ? passing : failing).push(item);
   return [passing, failing];
 }
 
@@ -945,7 +963,7 @@ function* rangeGen<N extends RangeNumeric>(start: N, stop: N | number, step: N, 
   for (let count = zero; ; count = ((count as number) + (one as number)) as N) {
     const value = ((start as number) + (step as number) * (count as number)) as N;
     if (ascending ? value >= stop : value <= stop) return;
-    yield value;
+    yield (value === zero ? zero : value) as N; // never -0
   }
 }
 
@@ -963,6 +981,14 @@ const startRange = <N extends RangeNumeric>(start: N, stop: N | number, step: N 
   }
   if (Number.isNaN(start) || Number.isNaN(stop)) throw new RangeError("range: start and stop must not be NaN");
   if (typeof start === "number" && !Number.isFinite(start)) throw new RangeError("range: start must be finite");
+  if (!isBig) {
+    const unsafe = (n: unknown) => Math.abs(n as number) > Number.MAX_SAFE_INTEGER;
+    if (unsafe(start) || (Number.isFinite(stop) && unsafe(stop)) || (step !== undefined && unsafe(step))) {
+      throw new RangeError(
+        "range: start, stop and step must not exceed Number.MAX_SAFE_INTEGER in magnitude (the values would repeat); use bigints",
+      );
+    }
+  }
   const zero = (isBig ? 0n : 0) as N;
   const one = (isBig ? 1n : 1) as N;
   let by: N;
@@ -990,6 +1016,11 @@ const startRange = <N extends RangeNumeric>(start: N, stop: N | number, step: N 
  * - `bigint`: when `start` is a bigint, `stop` and `step` are bigints too (`stop` may also be `Infinity`).
  * - `start`/`stop` that are `NaN`, an infinite `start`, and a `step` of zero or not finite throw a
  *   `RangeError` at the call; other type mismatches throw a `TypeError`.
+ * - Numbers must stay within `Number.MAX_SAFE_INTEGER` in magnitude (`stop` may be infinite): beyond it
+ *   consecutive values would repeat, so the call throws a `RangeError`. Use bigints for large ranges
+ *   (`rangeSync(2n ** 53n, 2n ** 53n + 4n)`). A `-0` is never yielded: `rangeSync(-0, 2)` starts at `0`.
+ * - Like `windowedSync` and `countSync`, `rangeSync` is a plain function that validates its arguments at
+ *   the call and returns a generator; it is not itself a generator function.
  * @kind function
  * @name rangeSync
  * @param start first value
