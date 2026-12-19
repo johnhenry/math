@@ -5,6 +5,7 @@ import { closeAll, closeAllSync, entryOf, pull } from "./internal.ts";
  * iterator (early termination -- see the `take` transducer).
  */
 export const HALT: unique symbol = Symbol("HALT");
+/** The type of {@link HALT}. */
 export type Halt = typeof HALT;
 
 /**
@@ -393,7 +394,7 @@ export interface ZipAsync {
  */
 type ZipKeyedLongest<T, Pad> = {
   [K in keyof T]: K extends keyof Pad
-    ? {} extends Pick<Pad, K>
+    ? Record<never, never> extends Pick<Pad, K>
       ? T[K] | Pad[K] | undefined
       : T[K] | Pad[K]
     : T[K] | undefined;
@@ -401,7 +402,7 @@ type ZipKeyedLongest<T, Pad> = {
 
 /** The call signatures of {@link zipKeyedSync}. */
 export interface ZipKeyedSync {
-  <T extends object, Pad extends { [K in keyof T]?: unknown } = {}>(
+  <T extends object, Pad extends { [K in keyof T]?: unknown } = Record<never, never>>(
     iterables: ZipSyncRecord<T>,
     options: { mode: "longest"; padding?: Pad },
   ): Generator<ZipKeyedLongest<T, Pad>>;
@@ -417,7 +418,7 @@ export interface ZipKeyedSync {
 
 /** The call signatures of {@link zipKeyedAsync}. */
 export interface ZipKeyedAsync {
-  <T extends object, Pad extends { [K in keyof T]?: unknown } = {}>(
+  <T extends object, Pad extends { [K in keyof T]?: unknown } = Record<never, never>>(
     iterables: ZipAsyncRecord<T>,
     options: { mode: "longest"; padding?: Pad },
   ): AsyncGenerator<ZipKeyedLongest<T, Pad>>;
@@ -706,11 +707,13 @@ export const run = async <T>(
   }
 };
 
+/** Yield the given values, in order, as a synchronous generator. */
 export const syncFrom = function* <T>(...stuff: T[]): Generator<T> {
   for (const thing of stuff) {
     yield thing;
   }
 };
+/** Yield the given values, in order, as an async generator. */
 export const asyncFrom = async function* <T>(...stuff: T[]): AsyncGenerator<T> {
   for (const thing of stuff) {
     yield thing;

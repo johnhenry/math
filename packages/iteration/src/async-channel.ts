@@ -11,6 +11,7 @@
  */
 export const CHANNEL_END: unique symbol = Symbol("CHANNEL_END");
 
+/** Options for `new AsyncChannel(options)`. */
 export interface AsyncChannelOptions<T> {
   cache?: Array<T | typeof CHANNEL_END | Error>;
   limit?: number;

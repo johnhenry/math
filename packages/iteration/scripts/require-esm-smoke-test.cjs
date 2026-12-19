@@ -13,9 +13,13 @@
 // Usage: npm run build && node scripts/require-esm-smoke-test.cjs
 
 const assert = require("node:assert");
-const path = require("node:path");
 
-const m = require(path.join(__dirname, "..", "dist", "index.js"));
+// Load it the way a consumer's `require("@johnhenry/iteration")` does: through the package's own name,
+// so Node resolves the `exports` map (a require of dist/index.js by path would skip it and miss a
+// missing "require"/"default" condition). Self-reference works because this file lives in the package.
+const m = require("@johnhenry/iteration");
+const tee = require("@johnhenry/iteration/tee");
+assert.strictEqual(typeof tee.teeSync, "function", "the ./tee subpath must be require()-able");
 
 assert.strictEqual(typeof m.countSync, "function", "countSync must be require()-able");
 assert.strictEqual(typeof m.someAsync, "function", "someAsync must be require()-able");

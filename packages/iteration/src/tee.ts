@@ -1,23 +1,3 @@
-/**
- * Create a function that tees emitted items to n iterators
- * @kind function
- * @name teeSync / teeAsync
- * @param num number of iterators to create
- * @returns function
- * Closing one branch (`return()`, or a `break` out of a loop) does not close
- * the shared source. The source is closed once, when every branch has closed
- * (a branch that ran to the end counts as closed), unless it already ended or
- * threw by itself. A closed branch stops buffering items.
- * @example <caption>Split an iterator into 4 </caption>
- * ```javascript
- * import { teeAsync, countAsync } from '@johnhenry/iteration';
- * const streams = teeAsync(4)(countAsync(Infinity))
- * for await (const num of streams[0]){
- *   console.info(num);
- * };
- * ```
- */
-
 const DONE = Symbol("DONE");
 
 /**
@@ -121,6 +101,26 @@ const asyncSource = <T>(iterable: AsyncIterable<T> | Iterable<T>): AsyncIterator
   } as AsyncIterator<T>;
 };
 
+/**
+ * Create a function that tees a synchronous iterable onto `num` independent iterators.
+ *
+ * Closing one branch (`return()`, or a `break` out of a loop) does not close
+ * the shared source. The source is closed once, when every branch has closed
+ * (a branch that ran to the end counts as closed), unless it already ended or
+ * threw by itself. A closed branch stops buffering items.
+ *
+ * @param num number of iterators to create
+ * @param options `{ limit, overflow }`: bound how far branches may drift apart
+ * @returns a function that takes the source iterable and returns an array of `num` generators
+ * @see teeAsync
+ * @example <caption>Split an iterator into 2</caption>
+ * ```javascript
+ * import { teeSync, countSync } from '@johnhenry/iteration';
+ * const [a, b] = teeSync(2)(countSync(0, 2));
+ * [...a]; // [0, 1, 2]
+ * [...b]; // [0, 1, 2]
+ * ```
+ */
 export const teeSync =
   (num = 0, options?: TeeSyncOptions) =>
   <T>(iterable: Iterable<T>): Array<Generator<T>> => {
@@ -181,6 +181,27 @@ export const teeSync =
     });
   };
 
+/**
+ * Create a function that tees an async (or sync) iterable onto `num` independent async iterators.
+ *
+ * Closing one branch (`return()`, or a `break` out of a loop) does not close
+ * the shared source. The source is closed once, when every branch has closed
+ * (a branch that ran to the end counts as closed), unless it already ended or
+ * threw by itself. A closed branch stops buffering items.
+ *
+ * @param num number of iterators to create
+ * @param options `{ limit, overflow }`: bound how far branches may drift apart
+ * @returns a function that takes the source iterable and returns an array of `num` async generators
+ * @see teeSync
+ * @example <caption>Split an iterator into 4 </caption>
+ * ```javascript
+ * import { teeAsync, countAsync } from '@johnhenry/iteration';
+ * const streams = teeAsync(4)(countAsync(0, Infinity))
+ * for await (const num of streams[0]){
+ *   console.info(num);
+ * };
+ * ```
+ */
 export const teeAsync =
   (num = 0, options?: TeeOptions) =>
   <T>(iterable: AsyncIterable<T> | Iterable<T>): Array<AsyncGenerator<T>> => {

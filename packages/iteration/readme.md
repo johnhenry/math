@@ -115,10 +115,10 @@ Create empty iterators
 
 ```javascript
 import { emptySync, emptyAsync } from "@johnhenry/iteration";
-for (const a of emptySync()) {
+for (const a of emptySync) {
   // dream the impossible
 }
-for (const a of emptyAsync()) {
+for await (const a of emptyAsync) {
   // do the impossible!
 }
 ```
@@ -331,15 +331,15 @@ filters items that do not match a given predicate
 
 ```javascript
 import { filter } from "@johnhenry/iteration/transducers";
-const removeStrings = map((x) => typeof x !== "string");
-const keepPositive = map((x) => x > 0);
+const removeStrings = filter((x) => typeof x !== "string");
+const keepPositive = filter((x) => x > 0);
 for (const x of transduceSync(
   removeStrings,
   keepPositive
 )(["alice", -3, -2, "bob", -1, 0, 1, "claire", 2, 3])) {
   console.log(x);
 }
-// logs: 0, 1, 2, 3
+// logs: 1, 2, 3
 ```
 
 ### `accumulate`
@@ -1252,7 +1252,8 @@ Tee iterator onto n other iterators
 Warning: Initial object may be emptied
 
 ```javascript
-import { teeSync, teeAsync } from "@johnhenry/iteration";
+import { teeAsync, transduceAsync, transducers } from "@johnhenry/iteration";
+const { map, filter } = transducers;
 const iterator = (async function* () {
   yield 1;
   yield 2;
@@ -1261,17 +1262,17 @@ const iterator = (async function* () {
 
 const [i0, i1, i2] = teeAsync(3)(iterator);
 
-for (const x of i0) {
+for await (const x of i0) {
   console.log(x);
 } // logs 1, 2, 3
 
-for (const x of transduce(map((x) => x - 1))(i1)) {
+for await (const x of transduceAsync(map((x) => x - 1))(i1)) {
   console.log(x);
 } // logs 0, 1, 2
 
-for (const x of transduce(filter((x) => x > 2))(i2)) {
+for await (const x of transduceAsync(filter((x) => x > 2))(i2)) {
   console.log(x);
-} // logs  3
+} // logs 3
 ```
 
 By default a branch that falls behind buffers without limit. Pass

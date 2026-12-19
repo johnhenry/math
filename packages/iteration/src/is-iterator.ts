@@ -19,6 +19,7 @@ export const isIterator = isIterable;
  */
 export const isAsyncIterator = isAsyncIterable;
 
+/** `true` when `obj` is an iterable or an async iterable (so {@link exhaust} accepts it). */
 export const exhaustable = (obj: unknown): boolean => isIterable(obj) || isAsyncIterable(obj);
 
 export default exhaustable;

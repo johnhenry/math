@@ -170,6 +170,7 @@ const mergeImpl = async function* <T>(inputs: Array<AnyIterable<T>>, { signal }:
   }
 };
 
+/** Options for `combineLatestAsync`. */
 export interface CombineLatestOptions<I> extends SignalOptions {
   /**
    * Starting values for some or all inputs (same shape as the inputs), so a

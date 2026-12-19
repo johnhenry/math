@@ -36,6 +36,7 @@
 import { abortable, type SignalOptions, throwIfAborted } from "./abort.ts";
 
 type MaybePromise<T> = T | Promise<T>;
+/** What the async consumers accept: an async iterable or a plain iterable. */
 export type AnyAsyncIterable<T> = AsyncIterable<T> | Iterable<T>;
 
 const maybeAbortable = <T>(iterable: AnyAsyncIterable<T>, signal?: AbortSignal): AnyAsyncIterable<T> =>

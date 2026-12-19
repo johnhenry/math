@@ -8,6 +8,7 @@
 import { type SignalOptions, throwIfAborted } from "./abort.ts";
 import { abortReason, getIterator } from "./internal.ts";
 
+/** Options for `mapConcurrentAsync`. */
 export interface MapConcurrentOptions extends SignalOptions {
   /** Maximum number of `fn` invocations in flight at once (required, >= 1). */
   concurrency: number;

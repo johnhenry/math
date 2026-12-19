@@ -12,75 +12,93 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./pop-quiz/asserteventualequal": {
       "types": "./dist/assertions/eventualequal.d.ts",
-      "import": "./dist/assertions/eventualequal.js"
+      "import": "./dist/assertions/eventualequal.js",
+      "default": "./dist/assertions/eventualequal.js"
     },
     "./tee": {
       "types": "./dist/tee.d.ts",
-      "import": "./dist/tee.js"
+      "import": "./dist/tee.js",
+      "default": "./dist/tee.js"
     },
     "./transduce": {
       "types": "./dist/transduce.d.ts",
-      "import": "./dist/transduce.js"
+      "import": "./dist/transduce.js",
+      "default": "./dist/transduce.js"
     },
     "./transducers": {
       "types": "./dist/transducers.d.ts",
-      "import": "./dist/transducers.js"
+      "import": "./dist/transducers.js",
+      "default": "./dist/transducers.js"
     },
     "./iterator-tools": {
       "types": "./dist/iterator-tools.d.ts",
-      "import": "./dist/iterator-tools.js"
+      "import": "./dist/iterator-tools.js",
+      "default": "./dist/iterator-tools.js"
     },
     "./itertools": {
       "types": "./dist/itertools.d.ts",
-      "import": "./dist/itertools.js"
+      "import": "./dist/itertools.js",
+      "default": "./dist/itertools.js"
     },
     "./consumers": {
       "types": "./dist/consumers.d.ts",
-      "import": "./dist/consumers.js"
+      "import": "./dist/consumers.js",
+      "default": "./dist/consumers.js"
     },
     "./empty-iterator": {
       "types": "./dist/empty-iterator.d.ts",
-      "import": "./dist/empty-iterator.js"
+      "import": "./dist/empty-iterator.js",
+      "default": "./dist/empty-iterator.js"
     },
     "./channel-decorators": {
       "types": "./dist/channel-decorators.d.ts",
-      "import": "./dist/channel-decorators.js"
+      "import": "./dist/channel-decorators.js",
+      "default": "./dist/channel-decorators.js"
     },
     "./async-channel": {
       "types": "./dist/async-channel.d.ts",
-      "import": "./dist/async-channel.js"
+      "import": "./dist/async-channel.js",
+      "default": "./dist/async-channel.js"
     },
     "./combine": {
       "types": "./dist/combine.d.ts",
-      "import": "./dist/combine.js"
+      "import": "./dist/combine.js",
+      "default": "./dist/combine.js"
     },
     "./abort": {
       "types": "./dist/abort.d.ts",
-      "import": "./dist/abort.js"
+      "import": "./dist/abort.js",
+      "default": "./dist/abort.js"
     },
     "./concurrency": {
       "types": "./dist/concurrency.d.ts",
-      "import": "./dist/concurrency.js"
+      "import": "./dist/concurrency.js",
+      "default": "./dist/concurrency.js"
     },
     "./count": {
       "types": "./dist/count.d.ts",
-      "import": "./dist/count.js"
+      "import": "./dist/count.js",
+      "default": "./dist/count.js"
     },
     "./exhaust": {
       "types": "./dist/exhaust.d.ts",
-      "import": "./dist/exhaust.js"
+      "import": "./dist/exhaust.js",
+      "default": "./dist/exhaust.js"
     },
     "./is-iterator": {
       "types": "./dist/is-iterator.d.ts",
-      "import": "./dist/is-iterator.js"
+      "import": "./dist/is-iterator.js",
+      "default": "./dist/is-iterator.js"
     },
     "./time": {
       "types": "./dist/time.d.ts",
-      "import": "./dist/time.js"
+      "import": "./dist/time.js",
+      "default": "./dist/time.js"
     }
   },
   "repository": {
@@ -105,6 +123,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.types.json",
     "prepare": "npm run build",
+    "docs": "node scripts/generate-reference.mjs",
     "test": "node --test --expose-gc --experimental-strip-types \"test/**/*.test.ts\"",
     "test:build": "npm run build && node scripts/dist-smoke-test.mjs && node scripts/require-esm-smoke-test.cjs"
   },
