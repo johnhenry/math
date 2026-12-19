@@ -162,3 +162,54 @@ export const closeAllSync = (entries: Iterable<{ it: Iterator<unknown>; done: bo
     }
   }
 };
+
+/**
+ * Resolve on a later macrotask, so timers and I/O callbacks that are due can
+ * run. Uses `setImmediate` where present (Node, Bun, Deno), else a
+ * `MessageChannel` round trip (browsers, workers), else `setTimeout(0)`.
+ * `yieldOps.count` counts the yields (a test hook).
+ */
+export const yieldOps = { count: 0 };
+type Channel = { port1: { onmessage: (() => void) | null; unref?: () => void }; port2: { postMessage(m: unknown): void } };
+let channel: Channel | undefined;
+let channelWaiters: Array<() => void> = [];
+export const yieldToMacrotask = (): Promise<void> => {
+  yieldOps.count++;
+  return new Promise<void>((resolve) => {
+    const g = globalThis as unknown as { setImmediate?: (cb: () => void) => unknown; MessageChannel?: new () => Channel };
+    if (typeof g.setImmediate === "function") {
+      g.setImmediate(resolve);
+    } else if (typeof g.MessageChannel === "function") {
+      if (!channel) {
+        channel = new g.MessageChannel();
+        channel.port1.onmessage = () => channelWaiters.shift()?.();
+        // Don't keep a Node-like host alive just for this port.
+        channel.port1.unref?.();
+      }
+      channelWaiters.push(resolve);
+      channel.port2.postMessage(null);
+    } else {
+      globalThis.setTimeout(resolve, 0);
+    }
+  });
+};
+
+/**
+ * Decides when an eager pump must give timers a turn. A pump over a source
+ * that resolves on microtasks alone never lets the event loop reach a
+ * macrotask, so `due()` turns true after `maxItems` consecutive items or
+ * `maxMs` of continuous work. The count makes it deterministic under a fake
+ * clock (whose `now()` does not advance); the clock bounds slow items.
+ */
+export const createSlice = (now: () => number, maxItems = 256, maxMs = 8) => {
+  let items = 0;
+  let start = now();
+  return {
+    due(): boolean {
+      if (++items < maxItems && (items & 15 || now() - start < maxMs)) return false;
+      items = 0;
+      start = now();
+      return true;
+    },
+  };
+};

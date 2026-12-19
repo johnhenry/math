@@ -733,6 +733,12 @@ apply backpressure to those inputs, and a synchronous infinite iterable
 given as one of those inputs would be drained forever. Give them event
 sources, not generators of unbounded data.
 
+Eager pumps yield to the event loop: after a few hundred consecutive items
+(or about 8 ms of continuous work) a pump waits for a macrotask
+(`setImmediate`, else a `MessageChannel`, else `setTimeout(0)`). So a source
+that resolves on microtasks alone cannot starve timers, abort signals or I/O
+callbacks.
+
 ### `mergeAsync`
 
 `mergeAsync(...iterables, { signal })` yields each value as it arrives from
@@ -841,7 +847,9 @@ trigger ends; a source that ends keeps its last value.
 
 `debounceAsync` and `throttleAsync` drain their source eagerly (timing
 depends on when values arrive, not on when you read them) and queue what
-they emit until it is read. Both take `{ clock, signal }`. On abort, a source
+they emit until it is read. Like the other eager pumps they yield to the event
+loop every few hundred items, so a source that resolves on microtasks alone
+cannot starve their timers. Both take `{ clock, signal }`. On abort, a source
 error or consumer exit they clear their timer and close the source.
 
 `clock` is `{ setTimeout(callback, ms), clearTimeout(handle), now() }`, and

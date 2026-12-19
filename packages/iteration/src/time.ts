@@ -3,14 +3,26 @@
  *
  * Both drain their source eagerly (timing depends on when values arrive,
  * not on when the consumer reads) and queue what they emit until the
- * consumer reads it. Both take an injectable `clock`, so they can be driven
+ * consumer reads it. Draining yields to the event loop every few hundred
+ * consecutive items, so a source that resolves on microtasks alone cannot
+ * starve the timers. Both take an injectable `clock`, so they can be driven
  * by a fake clock in tests or by a host's own scheduler, and an optional
  * `signal`. On abort, on a source error, and on consumer exit they clear
  * their timer and close (`return()`) the source.
  */
 
 import { type SignalOptions, throwIfAborted } from "./abort.ts";
-import { type AnyIterable, closeAll, createFailure, entryOf, listenAbort, pull, Wakeup } from "./internal.ts";
+import {
+  type AnyIterable,
+  closeAll,
+  createFailure,
+  createSlice,
+  entryOf,
+  listenAbort,
+  pull,
+  Wakeup,
+  yieldToMacrotask,
+} from "./internal.ts";
 
 /**
  * The timer functions the time operators use. Defaults to the host's
@@ -55,6 +67,7 @@ const checkMs = (name: string, ms: number): void => {
 const timed = async function* <T>(
   iterable: AnyIterable<T>,
   { signal }: SignalOptions,
+  now: () => number,
   setup: (emit: (value: T) => void) => { onValue(value: T): void; onEnd(): void; dispose(): void },
 ): AsyncGenerator<T> {
   throwIfAborted(signal);
@@ -75,6 +88,7 @@ const timed = async function* <T>(
   });
   const pump = async () => {
     try {
+      const slice = createSlice(now);
       while (!stopped) {
         const result = await pull(entry);
         if (stopped) return;
@@ -85,6 +99,7 @@ const timed = async function* <T>(
           return;
         }
         hooks.onValue(result.value);
+        if (slice.due()) await yieldToMacrotask();
       }
     } catch (error) {
       hooks.dispose(); // drop a waiting value; stop the timer
@@ -135,7 +150,7 @@ export const debounceAsync = <T>(
   { clock = systemClock, signal }: TimeOptions = {},
 ): AsyncGenerator<T> => {
   checkMs("debounceAsync", ms);
-  return timed<T>(iterable, { signal }, (emit) => {
+  return timed<T>(iterable, { signal }, () => clock.now(), (emit) => {
     let timer: unknown;
     let armed = false;
     let waiting = false;
@@ -209,7 +224,7 @@ export const throttleAsync = <T>(
   if (!leading && !trailing) {
     throw new RangeError("throttleAsync: leading and trailing cannot both be false");
   }
-  return timed<T>(iterable, { signal }, (emit) => {
+  return timed<T>(iterable, { signal }, () => clock.now(), (emit) => {
     let timer: unknown;
     let open = false;
     let waiting = false;
