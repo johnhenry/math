@@ -1,5 +1,5 @@
 import { exhaust } from "./exhaust.ts";
-import { isAsyncIterator, isIterator } from "./is-iterator.ts";
+import { isAsyncIterable, isIterable } from "./is-iterator.ts";
 
 export const eventualequal = async (a: unknown, b: unknown): Promise<boolean> => {
   if (a === b) return true;
@@ -13,7 +13,7 @@ export const eventualequal = async (a: unknown, b: unknown): Promise<boolean> =>
       }
       return true;
     }
-    if (isIterator(a) || isAsyncIterator(a) || isIterator(b) || isAsyncIterator(b)) {
+    if (isIterable(a) || isAsyncIterable(a) || isIterable(b) || isAsyncIterable(b)) {
       try {
         return eventualequal(await exhaust(a), await exhaust(b));
       } catch (_e) {

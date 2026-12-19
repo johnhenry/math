@@ -158,8 +158,8 @@ over time.
 
 - **Naming convention**: every function is suffixed `Sync` or `Async`
   (`takeWhileSync`/`takeWhileAsync`) rather than Python's single name — pick
-  the one matching your iterable's kind (or check with `isIterator`/
-  `isAsyncIterator`/`exhaustable` from the core exports).
+  the one matching your iterable's kind (or check with `isIterable`/
+  `isAsyncIterable`/`exhaustable` from the core exports).
 - **Argument order**: the `@johnhenry/iteration/itertools` functions take
   the predicate/function first and the iterable(s) last, matching Python's `itertools` argument
   order (e.g. `takeWhileSync(predicate, iterable)`, `starmapSync(fn,
