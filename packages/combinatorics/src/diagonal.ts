@@ -81,8 +81,8 @@ class Source {
  *   {@link product}: the same object in several positions (an array, a set, a
  *   generator or any iterator) is opened once and shares one cache, so
  *   `diagonalProduct(g, g)` is the product of the sequence `g` yields with itself.
- *   Distinct objects are distinct inputs, except that ones which hand back the very
- *   same iterator share it as well, so it is never closed twice.
+ *   Distinct objects are distinct inputs, even if they happen to wrap one iterator
+ *   (which is still closed only once).
  * - **Cache.** Only values that can still be reached are kept (a sliding window per
  *   input). With `n` infinite inputs, after `N` tuples each holds about
  *   `(n! * N)^(1/n)` values (`sqrt(2N)` for `n = 2`). A finite sibling keeps the
@@ -99,7 +99,6 @@ class Source {
  */
 export function* diagonalProduct<T extends unknown[]>(...inputs: { [K in keyof T]: Iterable<T[K]> }): Generator<T> {
   const byInput = new Map<unknown, Source>();
-  const byIterator = new Map<Iterator<unknown>, Source>();
   const unique: Source[] = [];
   const dims: Source[] = [];
   let failing = false;
@@ -107,18 +106,12 @@ export function* diagonalProduct<T extends unknown[]>(...inputs: { [K in keyof T
     for (const input of inputs as ReadonlyArray<Iterable<unknown>>) {
       // inside the try: if a later [Symbol.iterator]() throws, the earlier ones are closed
       assertIterable(input, "diagonalProduct input");
-      // Sharing is keyed by the input OBJECT. As a safety net, distinct objects that hand
-      // back the very same iterator share one source too, so it is never closed twice.
+      // Sharing is keyed by the input OBJECT: its [Symbol.iterator]() is called once.
       let source = byInput.get(input);
       if (source === undefined) {
-        const it = input[Symbol.iterator]();
-        source = byIterator.get(it);
-        if (source === undefined) {
-          source = new Source(it);
-          byIterator.set(it, source);
-          unique.push(source);
-        }
+        source = new Source(input[Symbol.iterator]());
         byInput.set(input, source);
+        unique.push(source);
       }
       dims.push(source);
     }
