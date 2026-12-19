@@ -154,19 +154,91 @@ test("rule 4: the joined files import only each other (iterator-tools may also i
   }
 });
 
-test("rule 4: iterator-tools.ts uses ./internal.ts bindings only in zip (the push module never calls zip)", async () => {
-  const text = code(await read("iterator-tools"));
-  const bindings = [...text.matchAll(/^import\s*\{([^}]*)\}\s*from\s*["']\.\/internal\.ts["']/gm)].flatMap((m) =>
-    m[1]!.split(",").map((b) => b.trim().replace(/^type\s+/, "")),
-  );
-  // Everything from reduceSync up to (not including) zipSync is what transducePush can reach.
-  const reachable = text.slice(0, text.indexOf("export const zipSync"));
-  for (const binding of bindings.filter(Boolean)) {
-    assert.ok(
-      !new RegExp(`\\b${binding.replace(/[$]/g, "\\$&")}\\b`).test(reachable.replace(/^import[^;]*;/gm, "")),
-      `iterator-tools.ts uses "${binding}" from ./internal.ts before zipSync, in code transducePush can reach`,
-    );
+/** Bindings the four joined files import from modules that are NOT part of the join. */
+const outsideBindings = async (): Promise<Set<string>> => {
+  const out = new Set<string>();
+  for (const name of JOINED) {
+    for (const m of code(await read(name)).matchAll(/^import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']/gm)) {
+      if (JOINED.some((j) => m[2] === `./${j}.ts`)) continue;
+      for (const b of m[1]!.split(",")) {
+        const binding = b
+          .trim()
+          .replace(/^type\s+/, "")
+          .split(/\s+as\s+/)
+          .pop()!;
+        if (binding && !/^type\s/.test(b.trim())) out.add(binding);
+      }
+    }
   }
+  return out;
+};
+
+/** The whole joined text (code only, imports and export lists removed), split into top-level declarations. */
+const joinedChunks = async (): Promise<Map<string, string>> => {
+  let text = "";
+  for (const name of JOINED) text += `\n${code(await read(name))}`;
+  text = text.replace(/^import\s[^;]*;\s*$/gm, "").replace(/^export\s*\{[^}]*\}\s*;?\s*$/gm, "");
+  const chunks = new Map<string, string>();
+  for (const chunk of text.split(
+    /^(?=(?:export\s+)?(?:declare\s+)?(?:async\s+)?(?:const|let|var|function|class|enum)\b)/m,
+  )) {
+    for (const n of topLevelNames(chunk)) chunks.set(n, `${chunks.get(n) ?? ""}\n${chunk}`);
+  }
+  return chunks;
+};
+
+const WORD = /[A-Za-z_$][\w$]*/g;
+
+test("rule 4: nothing transducePush can reach (over the whole joined text) uses a binding from outside the join", async () => {
+  const outside = await outsideBindings();
+  const chunks = await joinedChunks();
+  assert.ok(
+    outside.size > 0 && chunks.has("transducePush"),
+    "the extractor must see the outside bindings and transducePush",
+  );
+  // Transitive closure of top-level names reachable from transducePush.
+  const reachable = new Set<string>();
+  const queue = ["transducePush"];
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    if (reachable.has(name) || !chunks.has(name)) continue;
+    reachable.add(name);
+    for (const word of chunks.get(name)!.match(WORD) ?? []) if (chunks.has(word)) queue.push(word);
+  }
+  assert.ok(
+    reachable.has("HALT") && !reachable.has("zipSync"),
+    `${[...reachable]} reachability must follow calls but not reach zip`,
+  );
+  for (const name of reachable) {
+    const used = (chunks.get(name)!.match(WORD) ?? []).filter((w) => outside.has(w));
+    assert.deepEqual(used, [], `"${name}" is reachable from transducePush and uses a binding from outside the join`);
+  }
+  // Guard the check itself: the bindings are used somewhere (zip), just not in reachable code.
+  assert.ok([...chunks].some(([n, c]) => !reachable.has(n) && (c.match(WORD) ?? []).some((w) => outside.has(w))));
+});
+
+interface TableEntry {
+  args: (mod: Record<string, any>) => unknown[];
+  input: unknown[];
+  expected: unknown[];
+}
+
+/**
+ * One entry per export of transducers.ts: how to build it, what to push, what must come out.
+ * The joined-module test fails when an export has no entry here, so a new transducer adds a row.
+ */
+const transducerTable = (seen: unknown[]): Record<string, TableEntry> => ({
+  map: { args: () => [(x: number) => x * 2], input: [1, 2, 3], expected: [2, 4, 6] },
+  filter: { args: () => [(x: number) => x % 2 === 1], input: [1, 2, 3], expected: [1, 3] },
+  take: { args: () => [2], input: [1, 2, 3], expected: [1, 2] },
+  drop: { args: () => [1], input: [1, 2, 3], expected: [2, 3] },
+  reject: { args: () => [(x: number) => x % 2 === 1], input: [1, 2, 3], expected: [2] },
+  group: { args: () => [2], input: [1, 2, 3], expected: [[1, 2], [3]] },
+  accumulate: { args: () => [], input: [1, 2, 3], expected: [1, 3, 6] },
+  dedupe: { args: () => [], input: [1, 1, 2, 2, 1], expected: [1, 2, 1] },
+  interpose: { args: () => [0], input: [1, 2, 3], expected: [1, 0, 2, 0, 3] },
+  partitionBy: { args: () => [], input: [1, 1, 2], expected: [[1, 1], [2]] },
+  tap: { args: () => [(x: unknown) => seen.push(x)], input: [1, 2], expected: [1, 2] },
 });
 
 // The join, replayed the way the downstream app does it, then used.
@@ -201,6 +273,34 @@ test("the joined push module evaluates and transducePush works from it", async (
     ]);
     const limited = mod.transducePush(take(1));
     assert.deepEqual(limited.step("a"), ["a"]);
+
+    // Every export of the vendored transducers module, through transducePush, from the joined text.
+    const exported = [...code(await read("transducers")).matchAll(/^export\s+const\s+([A-Za-z_$][\w$]*)/gm)].map(
+      (m) => m[1]!,
+    );
+    assert.ok(exported.length > 0);
+    const seen: unknown[] = [];
+    const table = transducerTable(seen);
+    assert.deepEqual(
+      exported.filter((name) => !(name in table)),
+      [],
+      "a transducers export has no entry in transducerTable: add one (arguments, input, expected output)",
+    );
+    assert.deepEqual(
+      Object.keys(table).filter((name) => !exported.includes(name)),
+      [],
+      "transducerTable names a transducer that no longer exists",
+    );
+    for (const name of exported) {
+      assert.equal(typeof mod[name], "function", `${name} is not exported by the joined module`);
+      const { args, input, expected } = table[name]!;
+      const run = mod.transducePush(mod[name](...args(mod)));
+      const got: unknown[] = [];
+      for (const item of input) got.push(...run.step(item));
+      got.push(...run.complete());
+      assert.deepEqual(got, expected, `${name} through transducePush from the joined module`);
+    }
+    assert.deepEqual(seen, [1, 2], "tap saw each item");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

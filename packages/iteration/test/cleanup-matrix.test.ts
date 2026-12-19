@@ -528,12 +528,30 @@ const runScenario = async (row: Row, kind: Kind, scenario: Scenario): Promise<vo
 // Registration
 // ---------------------------------------------------------------------------
 
+/** Each known row is run once; the todo test and the stale check below share the outcome. */
+const knownRuns: Array<{ name: string; reason: string; outcome: () => Promise<unknown> }> = [];
+
 for (const row of rows) {
   describe(row.label, () => {
     for (const kind of kindsFor[row.mode]) {
       for (const scenario of scenariosOf(row, kind)) {
         const known = knownFor(row.label, scenario, kind);
-        test(`${scenario} (${kind} source)`, known ? { todo: known } : {}, () => runScenario(row, kind, scenario));
+        if (!known) {
+          test(`${scenario} (${kind} source)`, () => runScenario(row, kind, scenario));
+          continue;
+        }
+        let cached: Promise<unknown> | undefined;
+        // Rejections are settled into the value so an unobserved one cannot surface as an unhandled rejection.
+        const outcome = (): Promise<unknown> =>
+          (cached ??= runScenario(row, kind, scenario).then(
+            () => ({ passed: true }),
+            (error) => ({ passed: false, error }),
+          ));
+        knownRuns.push({ name: `${row.label} | ${scenario} (${kind} source)`, reason: known, outcome });
+        test(`${scenario} (${kind} source)`, { todo: known }, async () => {
+          const result = (await outcome()) as { passed: boolean; error?: unknown };
+          if (!result.passed) throw result.error;
+        });
       }
     }
   });
@@ -568,6 +586,14 @@ describe("completeness", () => {
         : row.fn in lib;
       assert.ok(real, `row "${row.label}" names a missing export ${row.fn}`);
     }
+  });
+
+  test("every KNOWN entry still fails (a passing todo row is a stale entry)", async () => {
+    const stale: string[] = [];
+    for (const { name, reason, outcome } of knownRuns) {
+      if (((await outcome()) as { passed: boolean }).passed) stale.push(`${name}  [${reason}]`);
+    }
+    assert.deepEqual(stale, [], "these rows pass now: delete their KNOWN entries so they run as normal tests");
   });
 
   test("every KNOWN entry matches a row", () => {
