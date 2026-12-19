@@ -6,6 +6,7 @@
  */
 
 import { type SignalOptions, throwIfAborted } from "./abort.ts";
+import { abortReason, getIterator } from "./internal.ts";
 
 export interface MapConcurrentOptions extends SignalOptions {
   /** Maximum number of `fn` invocations in flight at once (required, >= 1). */
@@ -16,14 +17,6 @@ export interface MapConcurrentOptions extends SignalOptions {
    */
   ordered?: boolean;
 }
-
-const abortErrorOf = (signal: AbortSignal): unknown =>
-  signal.reason ?? new DOMException("This operation was aborted", "AbortError");
-
-const getIterator = <T>(iterable: AsyncIterable<T> | Iterable<T>): AsyncIterator<T> | Iterator<T> =>
-  Symbol.asyncIterator in Object(iterable)
-    ? (iterable as AsyncIterable<T>)[Symbol.asyncIterator]()
-    : (iterable as Iterable<T>)[Symbol.iterator]();
 
 /**
  * Map `fn` over `iterable` with up to `concurrency` invocations in flight
@@ -55,7 +48,7 @@ export const mapConcurrentAsync = async function* <In, Out>(
   let onAbort: (() => void) | undefined;
   const aborted = signal
     ? new Promise<never>((_, reject) => {
-        onAbort = () => reject(abortErrorOf(signal));
+        onAbort = () => reject(abortReason(signal));
         signal.addEventListener("abort", onAbort, { once: true });
       })
     : undefined;
@@ -63,12 +56,26 @@ export const mapConcurrentAsync = async function* <In, Out>(
   const race = <T>(promise: Promise<T>): Promise<T> => (aborted ? Promise.race([promise, aborted]) : promise);
 
   let sourceDone = false;
+  // A source whose own next() threw is finished: the iterator protocol says not to call return() on it.
+  // (An abort that merely beat a pending next() is not a throw, so the source is still closed then.)
+  let sourceThrew = false;
+  const pull = (): Promise<IteratorResult<In>> => {
+    try {
+      return Promise.resolve(it.next()).catch((error) => {
+        sourceThrew = true;
+        throw error;
+      });
+    } catch (error) {
+      sourceThrew = true;
+      throw error;
+    }
+  };
   try {
     if (ordered) {
       const queue: Array<Promise<Out>> = [];
       while (true) {
         while (!sourceDone && queue.length < concurrency) {
-          const r = await race(Promise.resolve(it.next()));
+          const r = await race(pull());
           if (r.done) {
             sourceDone = true;
             break;
@@ -96,7 +103,7 @@ export const mapConcurrentAsync = async function* <In, Out>(
       };
       while (true) {
         while (!sourceDone && pending.size < concurrency) {
-          const r = await race(Promise.resolve(it.next()));
+          const r = await race(pull());
           if (r.done) {
             sourceDone = true;
             break;
@@ -115,7 +122,7 @@ export const mapConcurrentAsync = async function* <In, Out>(
     if (signal && onAbort) {
       signal.removeEventListener("abort", onAbort);
     }
-    if (!sourceDone && it.return) {
+    if (!sourceDone && !sourceThrew && it.return) {
       // Close the source on abort, error, or early consumer exit --
       // fire-and-forget so a hung source can't block the rejection.
       Promise.resolve(it.return()).catch(() => {});
@@ -142,9 +149,17 @@ export const prefetchAsync = async function* <T>(
   const it = getIterator(iterable);
   const buffer: Array<Promise<IteratorResult<T>> | IteratorResult<T>> = [];
   let done = false;
+  let sourceThrew = false; // a source whose next() threw is finished: do not call return() on it
   const pull = () => {
-    const p = Promise.resolve(it.next());
-    p.catch(() => {}); // handled when shifted
+    let p: Promise<IteratorResult<T>>;
+    try {
+      p = Promise.resolve(it.next());
+    } catch (error) {
+      p = Promise.reject(error);
+    }
+    p.catch(() => {
+      sourceThrew = true; // also keeps the rejection handled until shifted
+    });
     buffer.push(p);
   };
   try {
@@ -161,7 +176,7 @@ export const prefetchAsync = async function* <T>(
       yield r.value;
     }
   } finally {
-    if (!done && it.return) {
+    if (!done && !sourceThrew && it.return) {
       Promise.resolve(it.return()).catch(() => {});
     }
   }
