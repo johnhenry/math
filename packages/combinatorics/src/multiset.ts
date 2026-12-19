@@ -1,4 +1,4 @@
-import { binom } from "./bigint.ts";
+import { rangeProduct } from "./bigint.ts";
 import { toPool, validR } from "./internal.ts";
 
 /**
@@ -43,10 +43,11 @@ function classify<T>(pool: T[]): Classes<T> {
  * arrangements, where `permutations([1, 1, 2])` yields 6 positional ones.
  * `r` greater than the input length yields nothing.
  */
-export function* distinctPermutations<T>(input: Iterable<T>, r?: number): Generator<T[]> {
+export function* distinctPermutations<T>(input: Iterable<T>, r?: number | null): Generator<T[]> {
+  if (r !== undefined && r !== null && !validR(r)) return; // checked before the input is touched
   const { values, counts, n } = classify(toPool(input));
-  const size: unknown = r === undefined || r === null ? n : r;
-  if (!validR(size) || size > n) return;
+  const size = r === undefined || r === null ? n : r;
+  if (size > n) return;
   if (size === 0) {
     yield [];
     return;
@@ -77,14 +78,18 @@ export function* distinctPermutations<T>(input: Iterable<T>, r?: number): Genera
  * required. `r` greater than the input length yields nothing.
  */
 export function* distinctCombinations<T>(input: Iterable<T>, r: number): Generator<T[]> {
+  if (!validR(r)) return; // checked before the input is touched
   const { values, counts, n } = classify(toPool(input));
-  if (!validR(r) || r > n) return;
+  if (r > n) return;
   if (r === 0) {
     yield [];
     return;
   }
   const m = values.length;
   const left = counts.slice();
+  // suffix[c] = copies available in classes c.. (classes after the current one are untouched)
+  const suffix: number[] = new Array(m + 1).fill(0);
+  for (let c = m - 1; c >= 0; c--) suffix[c] = suffix[c + 1] + counts[c];
   const cur: number[] = new Array(r).fill(-1);
   let depth = 0;
   while (depth >= 0) {
@@ -92,7 +97,9 @@ export function* distinctCombinations<T>(input: Iterable<T>, r: number): Generat
     // may repeat the previous value (while copies remain) or move to a later one
     let c = cur[depth] >= 0 ? cur[depth] + 1 : depth > 0 ? cur[depth - 1] : 0;
     while (c < m && left[c] === 0) c++;
-    if (c >= m) {
+    // Prune: positions depth..r-1 must be filled from classes c.., and a larger c has even
+    // fewer copies available, so if c cannot be completed nothing after it can either.
+    if (c >= m || left[c] + suffix[c + 1] < r - depth) {
       cur[depth] = -1;
       depth--;
       continue;
@@ -105,18 +112,31 @@ export function* distinctCombinations<T>(input: Iterable<T>, r: number): Generat
 }
 
 /** Number of items {@link distinctPermutations} yields, exact (multinomial for the default `r`). `0n` for an invalid `r`. */
-export function distinctPermutationsCount<T>(input: Iterable<T>, r?: number): bigint {
+export function distinctPermutationsCount<T>(input: Iterable<T>, r?: number | null): bigint {
+  if (r !== undefined && r !== null && !validR(r)) return 0n; // checked before the input is touched
   const { counts, n } = classify(toPool(input));
-  const size: unknown = r === undefined || r === null ? n : r;
-  if (!validR(size) || size > n) return 0n;
-  // f[j]: arrangements of length j from the classes seen so far.
+  const size = r === undefined || r === null ? n : r;
+  if (size > n) return 0n;
+  if (size === n) {
+    // multinomial: n! / (c1! c2! ...) as a balanced quotient
+    let denominator = 1n;
+    for (const c of counts) denominator *= rangeProduct(1n, BigInt(c));
+    return rangeProduct(1n, BigInt(n)) / denominator;
+  }
+  // f[j]: arrangements of length j from the classes seen so far. Adding a class with c
+  // copies: g[j] = sum over k <= min(c, j) of C(j, k) * f[j - k], with C(j, k) stepped
+  // along k (C(j, k + 1) = C(j, k) * (j - k) / (k + 1)) rather than recomputed.
   let f: bigint[] = new Array(size + 1).fill(0n);
   f[0] = 1n;
   for (const c of counts) {
     const g: bigint[] = new Array(size + 1).fill(0n);
     for (let j = 0; j <= size; j++) {
       let sum = 0n;
-      for (let k = 0; k <= Math.min(c, j); k++) sum += binom(BigInt(j), BigInt(k)) * f[j - k];
+      let choose = 1n;
+      for (let k = 0; k <= Math.min(c, j); k++) {
+        sum += choose * f[j - k];
+        choose = (choose * BigInt(j - k)) / BigInt(k + 1);
+      }
       g[j] = sum;
     }
     f = g;
@@ -126,16 +146,20 @@ export function distinctPermutationsCount<T>(input: Iterable<T>, r?: number): bi
 
 /** Number of items {@link distinctCombinations} yields, exact. `0n` for an invalid `r`. */
 export function distinctCombinationsCount<T>(input: Iterable<T>, r: number): bigint {
+  if (!validR(r)) return 0n; // checked before the input is touched
   const { counts, n } = classify(toPool(input));
-  if (!validR(r) || r > n) return 0n;
+  if (r > n) return 0n;
+  // f[j]: sub-multisets of size j from the classes seen so far; a class with c copies adds
+  // a sliding window sum of the previous row (g[j] = f[j] + ... + f[j - c]).
   let f: bigint[] = new Array(r + 1).fill(0n);
   f[0] = 1n;
   for (const c of counts) {
     const g: bigint[] = new Array(r + 1).fill(0n);
+    let window = 0n;
     for (let j = 0; j <= r; j++) {
-      let sum = 0n;
-      for (let k = 0; k <= Math.min(c, j); k++) sum += f[j - k];
-      g[j] = sum;
+      window += f[j];
+      if (j - c - 1 >= 0) window -= f[j - c - 1];
+      g[j] = window;
     }
     f = g;
   }

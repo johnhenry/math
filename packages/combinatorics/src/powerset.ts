@@ -1,4 +1,4 @@
-import { binom, toIndex } from "./bigint.ts";
+import { toIndex } from "./bigint.ts";
 import { combinations } from "./combinations.ts";
 import { toPool } from "./internal.ts";
 import { nthCombination } from "./nth.ts";
@@ -25,10 +25,12 @@ export function nthPowerSet<T>(input: Iterable<T>, index: bigint | number): T[] 
   if (i === undefined) return undefined;
   const pool = toPool(input);
   const n = BigInt(pool.length);
+  // C(n, r + 1) = C(n, r) * (n - r) / (r + 1): one multiplication per size, no recomputation.
+  let count = 1n;
   for (let r = 0n; r <= n; r++) {
-    const count = binom(n, r);
     if (i < count) return nthCombination(pool, i, Number(r));
     i -= count;
+    count = (count * (n - r)) / (r + 1n);
   }
   return undefined;
 }

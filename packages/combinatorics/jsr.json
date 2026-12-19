@@ -7,7 +7,11 @@
     "./product": "./src/product.ts",
     "./diagonal": "./src/diagonal.ts",
     "./permutations": "./src/permutations.ts",
-    "./combinations": "./src/combinations.ts"
+    "./combinations": "./src/combinations.ts",
+    "./count": "./src/count.ts",
+    "./nth": "./src/nth.ts",
+    "./powerset": "./src/powerset.ts",
+    "./multiset": "./src/multiset.ts"
   },
   "publish": {
     "exclude": ["test", "**/*.test.ts"]

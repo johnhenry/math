@@ -70,12 +70,16 @@ function refDistinctCombinations<T>(pool: T[], r: number): T[][] {
 
 test("distinctCombinations: property test against dedupe-and-sort over positional combinations", () => {
   fc.assert(
-    fc.property(fc.array(fc.integer({ min: 0, max: 4 }), { maxLength: 9 }), fc.integer({ min: 0, max: 11 }), (pool, r) => {
-      const got = [...distinctCombinations(pool, r)];
-      const want = r > pool.length ? [] : refDistinctCombinations(pool, r);
-      assert.deepStrictEqual(got, want);
-      assert.strictEqual(distinctCombinationsCount(pool, r), BigInt(want.length));
-    }),
+    fc.property(
+      fc.array(fc.integer({ min: 0, max: 4 }), { maxLength: 9 }),
+      fc.integer({ min: 0, max: 11 }),
+      (pool, r) => {
+        const got = [...distinctCombinations(pool, r)];
+        const want = r > pool.length ? [] : refDistinctCombinations(pool, r);
+        assert.deepStrictEqual(got, want);
+        assert.strictEqual(distinctCombinationsCount(pool, r), BigInt(want.length));
+      },
+    ),
     { numRuns: 300 },
   );
 });
@@ -151,7 +155,10 @@ test("package.json and jsr.json export the same subpaths, and each exists", () =
 // ---- N2: counts that cannot be represented throw a documented RangeError -------------------
 
 test("powerSetCount of an unrepresentable size throws a RangeError, not a BigInt internals error", () => {
-  assert.throws(() => powerSetCount(2 ** 31), (e: unknown) => e instanceof RangeError && /powerSetCount/.test((e as Error).message));
+  assert.throws(
+    () => powerSetCount(2 ** 31),
+    (e: unknown) => e instanceof RangeError && /powerSetCount/.test((e as Error).message),
+  );
   assert.throws(() => powerSetCount(2n ** 40n), RangeError);
   assert.strictEqual(powerSetCount(10), 1024n);
   assert.strictEqual(powerSetCount(-1), 0n, "invalid arguments still count 0n");
@@ -177,8 +184,14 @@ test("invalid index or r never drains the input, in every nth function and count
       ["nthPermutation r", (it: Iterable<number>) => nthPermutation(it, 0, bad as number)],
       ["nthCombination index", (it: Iterable<number>) => nthCombination(it, bad as number, 1)],
       ["nthCombination r", (it: Iterable<number>) => nthCombination(it, 0, bad as number)],
-      ["nthCombinationWithReplacement index", (it: Iterable<number>) => nthCombinationWithReplacement(it, bad as number, 1)],
-      ["nthCombinationWithReplacement r", (it: Iterable<number>) => nthCombinationWithReplacement(it, 0, bad as number)],
+      [
+        "nthCombinationWithReplacement index",
+        (it: Iterable<number>) => nthCombinationWithReplacement(it, bad as number, 1),
+      ],
+      [
+        "nthCombinationWithReplacement r",
+        (it: Iterable<number>) => nthCombinationWithReplacement(it, 0, bad as number),
+      ],
       ["nthPowerSet index", (it: Iterable<number>) => nthPowerSet(it, bad as number)],
       ["distinctPermutationsCount r", (it: Iterable<number>) => distinctPermutationsCount(it, bad as number)],
       ["distinctCombinationsCount r", (it: Iterable<number>) => distinctCombinationsCount(it, bad as number)],

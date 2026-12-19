@@ -17,11 +17,25 @@ export function toR(r: unknown): bigint | undefined {
   return validR(r) ? BigInt(r) : undefined;
 }
 
+/**
+ * The product `lo * (lo + 1) * ... * hi` (`1n` for an empty range), by balanced
+ * splitting: multiplying big halves together is far cheaper than growing one
+ * running product a small factor at a time.
+ */
+export function rangeProduct(lo: bigint, hi: bigint): bigint {
+  if (lo > hi) return 1n;
+  if (hi - lo < 16n) {
+    let result = 1n;
+    for (let x = lo; x <= hi; x++) result *= x;
+    return result;
+  }
+  const mid = (lo + hi) / 2n;
+  return rangeProduct(lo, mid) * rangeProduct(mid + 1n, hi);
+}
+
 /** `n choose k` for `n >= 0`, `k >= 0`; `0n` when `k > n`. Exact. */
 export function binom(n: bigint, k: bigint): bigint {
   if (k < 0n || k > n) return 0n;
   const kk = k > n - k ? n - k : k;
-  let result = 1n;
-  for (let i = 0n; i < kk; i++) result = (result * (n - i)) / (i + 1n);
-  return result;
+  return rangeProduct(n - kk + 1n, n) / rangeProduct(1n, kk);
 }
