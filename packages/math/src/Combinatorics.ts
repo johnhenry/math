@@ -160,24 +160,32 @@ export class Combinatorics {
   /**
    * Cartesian product of the given iterables, last varying fastest.
    * Counting counterpart: multiply the pool sizes.
+   *
+   * @deprecated Will move to `@johnhenry/combinatorics`.
    */
   static product = product;
 
   /**
    * `r`-length permutations of `iterable` (default `r` = pool size).
    * Counting counterpart: {@link Combinatorics.permutationsCount}.
+   *
+   * @deprecated Will move to `@johnhenry/combinatorics`.
    */
   static permutations = permutations;
 
   /**
    * `r`-length combinations of `iterable`, in input order.
    * Counting counterpart: {@link Combinatorics.binomial}.
+   *
+   * @deprecated Will move to `@johnhenry/combinatorics`.
    */
   static combinations = combinations;
 
   /**
    * `r`-length combinations of `iterable` allowing repeats.
    * Counting counterpart: `binomial(n + r - 1, r)`.
+   *
+   * @deprecated Will move to `@johnhenry/combinatorics`.
    */
   static combinationsWithReplacement = combinationsWithReplacement;
 }

@@ -162,6 +162,22 @@ Many of these interlock: `GroupTheory` runs over any `Structure` (including
 preset (including the new `Decimal`-backed `decimalField()`); and
 `SpecialFunctions` gives the `Distributions` CDFs exact closed forms.
 
+### Enumerating combinatorics: `r` handling and non-goals
+
+`Combinatorics.permutations`, `combinations`, `combinationsWithReplacement` (and `product`) enumerate
+objects; the same-named functions are also exported directly. They are **deprecated** and will move to
+`@johnhenry/combinatorics`; nothing is removed yet.
+
+- `r` is valid only if it is a `number`, an integer and `>= 0` (`-0` counts as 0). Every other value
+  (negative, `1.5`, `NaN`, `Infinity`, a string, a bigint, a missing `r`) yields **nothing**: an empty
+  sequence, never a throw or an endless loop. `permutations` treats `undefined`/`null` as "full length".
+  `r` larger than the pool is empty too.
+- This differs on purpose from Python's `itertools` (which raises) and from
+  `Combinatorics.binomial(3, 1.5)` (which throws `RangeError`): the enumerators answer "no such objects",
+  the counting functions treat a bad argument as a mistake.
+- Not goals: laziness (inputs are fully buffered, so infinite iterables never finish), fair/diagonal
+  enumeration, random access to the n-th item, and async variants.
+
 ## License
 
 MIT

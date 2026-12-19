@@ -20,6 +20,12 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
   detection, viewport model, nice ticks, SVG path/axes output, root and intersection finders. SciPy/SymPy/NumPy
   goldens committed as JSON. See `packages/math-sample/README.md`. Refs viaframe#753.
 
+### Fixed
+
+- `@johnhenry/math`: `permutations`/`combinations` never terminated for a non-integer `r`, and
+  `combinationsWithReplacement` threw "Invalid array length"; every invalid `r` now yields nothing.
+  The four generators and `Combinatorics` statics are `@deprecated` (moving to `@johnhenry/combinatorics`). Refs #131.
+
 ### Changed
 
 - Publishing migrated from `scripts/publish-workspaces.mjs` (a `readdir`-over-`packages/` script

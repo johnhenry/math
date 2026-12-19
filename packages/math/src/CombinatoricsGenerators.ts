@@ -20,7 +20,28 @@
  * The async duals stayed behind — they only added a "collect the source, then
  * run this same sync generator" wrapper, and @johnhenry/math is deliberately
  * synchronous throughout.
+ *
+ * ## Invalid `r`
+ *
+ * `r` is valid only if it is a `number`, an integer and `>= 0` (`-0` counts as
+ * 0). Any other `r` (negative, `1.5`, `NaN`, `Infinity`, a string, a bigint, a
+ * missing required `r`) yields NOTHING: an empty sequence, never a throw and
+ * never an endless loop. `permutations` alone treats `undefined`/`null` as
+ * "full length". `r` greater than the pool size is also empty.
+ *
+ * This deliberately differs from Python's itertools (which raises for a
+ * negative `r`) and from `Combinatorics.binomial(3, 1.5)` (which throws a
+ * `RangeError`): there is no set of that many objects, so the enumerators answer
+ * "none", while the counting functions treat a bad argument as a programmer error.
+ *
+ * Deprecation: these generators will move to `@johnhenry/combinatorics`;
+ * nothing is removed yet.
  */
+
+/** True when `r` is a number, an integer and `>= 0` (`-0` included). */
+function validR(r: unknown): r is number {
+  return typeof r === "number" && Number.isInteger(r) && r >= 0;
+}
 
 function* productFromPools<T>(pools: T[][]): Generator<T[]> {
   if (pools.some((pool) => pool.length === 0)) return;
@@ -41,15 +62,17 @@ function* productFromPools<T>(pools: T[][]): Generator<T[]> {
 /**
  * Cartesian product of the given iterables. Mirrors Python's
  * itertools.product(*iterables) -- the last iterable varies fastest.
+ *
+ * @deprecated Will move to `@johnhenry/combinatorics`.
  */
 export function* product<T>(...iterables: Array<Iterable<T>>): Generator<T[]> {
   yield* productFromPools(iterables.map((it) => [...it]));
 }
 
-function* permutationsFromPool<T>(pool: T[], r?: number | null): Generator<T[]> {
+function* permutationsFromPool<T>(pool: T[], r?: unknown): Generator<T[]> {
   const n = pool.length;
   if (r === undefined || r === null) r = n;
-  if (r > n || r < 0) return;
+  if (!validR(r) || r > n) return;
   const indices = Array.from({ length: n }, (_, i) => i);
   const cycles = Array.from({ length: r }, (_, i) => n - i);
   yield indices.slice(0, r).map((i) => pool[i]);
@@ -77,15 +100,18 @@ function* permutationsFromPool<T>(pool: T[], r?: number | null): Generator<T[]> 
 
 /**
  * r-length permutations of `iterable` (default r = pool length). Mirrors
- * Python's itertools.permutations(iterable, r).
+ * Python's itertools.permutations(iterable, r). An invalid `r` (see the module
+ * comment) yields nothing; `undefined`/`null` mean full length.
+ *
+ * @deprecated Will move to `@johnhenry/combinatorics`.
  */
 export function* permutations<T>(iterable: Iterable<T>, r?: number): Generator<T[]> {
   yield* permutationsFromPool([...iterable], r);
 }
 
-function* combinationsFromPool<T>(pool: T[], r: number): Generator<T[]> {
+function* combinationsFromPool<T>(pool: T[], r: unknown): Generator<T[]> {
   const n = pool.length;
-  if (r > n || r < 0) return;
+  if (!validR(r) || r > n) return;
   const indices = Array.from({ length: r }, (_, i) => i);
   yield indices.map((i) => pool[i]);
   while (true) {
@@ -107,14 +133,18 @@ function* combinationsFromPool<T>(pool: T[], r: number): Generator<T[]> {
 
 /**
  * r-length combinations of `iterable`, in sorted (input) order, without
- * replacement. Mirrors Python's itertools.combinations(iterable, r).
+ * replacement. Mirrors Python's itertools.combinations(iterable, r). An invalid
+ * `r` (see the module comment) yields nothing.
+ *
+ * @deprecated Will move to `@johnhenry/combinatorics`.
  */
 export function* combinations<T>(iterable: Iterable<T>, r: number): Generator<T[]> {
   yield* combinationsFromPool([...iterable], r);
 }
 
-function* combinationsWithReplacementFromPool<T>(pool: T[], r: number): Generator<T[]> {
+function* combinationsWithReplacementFromPool<T>(pool: T[], r: unknown): Generator<T[]> {
   const n = pool.length;
+  if (!validR(r)) return;
   if (n === 0 && r > 0) return;
   const indices: number[] = new Array(r).fill(0);
   yield indices.map((i) => pool[i]);
@@ -137,7 +167,10 @@ function* combinationsWithReplacementFromPool<T>(pool: T[], r: number): Generato
 
 /**
  * r-length combinations of `iterable`, with replacement. Mirrors Python's
- * itertools.combinations_with_replacement(iterable, r).
+ * itertools.combinations_with_replacement(iterable, r). An invalid `r` (see the
+ * module comment) yields nothing.
+ *
+ * @deprecated Will move to `@johnhenry/combinatorics`.
  */
 export function* combinationsWithReplacement<T>(iterable: Iterable<T>, r: number): Generator<T[]> {
   yield* combinationsWithReplacementFromPool([...iterable], r);
