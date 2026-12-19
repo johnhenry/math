@@ -8,6 +8,8 @@ order. Pure ESM, zero runtime dependencies, `product` is typed as a tuple.
 npm install @johnhenry/combinatorics
 ```
 
+**CommonJS:** `require("@johnhenry/combinatorics")` works on Node.js >= 22.12 (`require(esm)`) (the entry and every subpath): the package is ESM-only and ships no CJS build, so it can be `require()`d only because none of its modules uses top-level `await`. Any entry point that did would throw `ERR_REQUIRE_ASYNC_MODULE`.
+
 ```ts
 import {
   product, diagonalProduct, permutations, combinations,

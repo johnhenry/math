@@ -5,6 +5,7 @@
 // export, and runs a few real calls. Run via `npm run test:build`.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const index = await import(pkg.name);
@@ -19,6 +20,17 @@ for (const key of subpaths) {
     assert.strictEqual(typeof mod[name], "function", `${key}: ${name} is a function`);
     assert.strictEqual(index[name], mod[name], `${key}: ${name} is re-exported by the entry`);
   }
+}
+
+// The same through require(): a CommonJS consumer needs the `exports` map to have a "default" (or
+// "require") condition, else Node throws ERR_PACKAGE_PATH_NOT_EXPORTED. Self-reference by name goes
+// through the `exports` map, as a consumer's require() does, and require(esm) returns the same instances.
+const require = createRequire(import.meta.url);
+const required = require(pkg.name);
+assert.strictEqual(required.product, index.product, "require() and import() share one module instance");
+for (const key of subpaths) {
+  const mod = require(`${pkg.name}/${key.slice(2)}`);
+  for (const name of Object.keys(mod)) assert.strictEqual(mod[name], index[name], `require ${key}: ${name} matches the entry`);
 }
 
 const { product, permutations, combinations, combinationsWithReplacement, cartesianPower } = index;
