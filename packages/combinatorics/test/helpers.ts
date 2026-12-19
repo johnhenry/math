@@ -126,3 +126,29 @@ export function closable(n = Number.POSITIVE_INFINITY, opts: { throwAt?: number 
 export function* nat(): Generator<number> {
   for (let i = 0; ; i++) yield i;
 }
+
+/**
+ * An iterator (and iterable of itself) with an endless supply whose `return()`
+ * records the call and throws `new Error(label)` when `failClose` is set.
+ */
+export function leaky(label: string, opts: { failClose?: boolean; length?: number } = {}) {
+  const state = { pulled: 0, closed: 0, opened: 0 };
+  let i = 0;
+  const length = opts.length ?? Number.POSITIVE_INFINITY;
+  const it: Iterator<number> & Iterable<number> = {
+    next(): IteratorResult<number> {
+      state.pulled++;
+      return i < length ? { value: i++, done: false } : { value: undefined, done: true };
+    },
+    return(): IteratorResult<number> {
+      state.closed++;
+      if (opts.failClose) throw new Error(label);
+      return { value: undefined, done: true };
+    },
+    [Symbol.iterator]() {
+      state.opened++;
+      return it;
+    },
+  };
+  return { iterable: it as Iterable<number>, state };
+}
