@@ -33,8 +33,7 @@
  * reduce-to-one-value.
  */
 
-import { abortable, type SignalOptions } from "./abort.ts";
-import { isliceAsync, isliceSync } from "./itertools.ts";
+import { abortable, type SignalOptions, throwIfAborted } from "./abort.ts";
 
 type MaybePromise<T> = T | Promise<T>;
 export type AnyAsyncIterable<T> = AsyncIterable<T> | Iterable<T>;
@@ -183,34 +182,24 @@ export const foldAsync = async <T, Acc>(
 };
 
 /**
- * The first item, or defaultValue if the iterable is empty.
+ * The first item, or defaultValue if the iterable is empty. Closes the
+ * source after taking the item.
  * @kind function
  * @name firstSync
  */
-export const firstSync = <T, D = undefined>(iterable: Iterable<T>, defaultValue?: D): T | D => {
-  const { value, done } = iterable[Symbol.iterator]().next();
-  return done ? (defaultValue as D) : value;
-};
+export const firstSync = <T, D = undefined>(iterable: Iterable<T>, defaultValue?: D): T | D =>
+  nthSync(iterable, 0, defaultValue);
 
 /**
- * Asynchronous dual of firstSync.
+ * Asynchronous dual of firstSync. Also accepts a sync iterable.
  * @kind function
  * @name firstAsync
  */
-export const firstAsync = async <T, D = undefined>(
-  iterable: AsyncIterable<T>,
+export const firstAsync = <T, D = undefined>(
+  iterable: AnyAsyncIterable<T>,
   defaultValue?: D,
-  { signal }: SignalOptions = {},
-): Promise<T | D> => {
-  if (signal) {
-    for await (const item of abortable(iterable, signal)) {
-      return item;
-    }
-    return defaultValue as D;
-  }
-  const { value, done } = await iterable[Symbol.asyncIterator]().next();
-  return done ? (defaultValue as D) : value;
-};
+  options: SignalOptions = {},
+): Promise<T | D> => nthAsync(iterable, 0, defaultValue, options);
 
 /**
  * The last item, or defaultValue if the iterable is empty. Necessarily
@@ -244,33 +233,88 @@ export const lastAsync = async <T, D = undefined>(
 };
 
 /**
- * The item at position n (0-indexed), or defaultValue if out of range.
- * Reuses isliceSync rather than duplicating positional-skip logic.
+ * The item at position n (0-indexed), or defaultValue if out of range (or
+ * if n is negative or NaN). Pulls exactly n + 1 items and closes the source
+ * after taking the nth.
  * @kind function
  * @name nthSync
  */
 export const nthSync = <T, D = undefined>(iterable: Iterable<T>, n: number, defaultValue?: D): T | D => {
-  for (const item of isliceSync(iterable, n, n + 1)) {
-    return item;
+  if (!(n >= 0)) return defaultValue as D;
+  let i = 0;
+  for (const item of iterable) {
+    if (i++ >= n) return item;
   }
   return defaultValue as D;
 };
 
 /**
- * Asynchronous dual of nthSync.
+ * Asynchronous dual of nthSync. Also accepts a sync iterable. With a
+ * `signal`, rejects promptly when it aborts (even while awaiting a slow
+ * source) and removes its abort listener when it returns.
  * @kind function
  * @name nthAsync
  */
 export const nthAsync = async <T, D = undefined>(
-  iterable: AsyncIterable<T>,
+  iterable: AnyAsyncIterable<T>,
   n: number,
   defaultValue?: D,
   { signal }: SignalOptions = {},
 ): Promise<T | D> => {
-  for await (const item of isliceAsync(maybeAbortable(iterable, signal) as AsyncIterable<T>, n, n + 1)) {
-    return item;
+  if (!(n >= 0)) return defaultValue as D;
+  if (!signal) {
+    let i = 0;
+    for await (const item of iterable) {
+      if (i++ >= n) return item;
+    }
+    return defaultValue as D;
   }
-  return defaultValue as D;
+  // Not `abortable`: that wrapper closes a source whose own next() threw and
+  // keeps its listener registered until the wrapper is closed. Here the
+  // listener lives exactly as long as this call, and the source is closed
+  // only after a value was taken (or on abort), never after it threw.
+  throwIfAborted(signal);
+  const it =
+    Symbol.asyncIterator in Object(iterable)
+      ? (iterable as AsyncIterable<T>)[Symbol.asyncIterator]()
+      : (iterable as Iterable<T>)[Symbol.iterator]();
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason ?? new DOMException("This operation was aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  aborted.catch(() => {});
+  try {
+    for (let i = 0; ; i++) {
+      let sourceThrew = false;
+      const pending = (async () => {
+        try {
+          return await it.next();
+        } catch (error) {
+          sourceThrew = true;
+          throw error;
+        }
+      })();
+      pending.catch(() => {});
+      let result: IteratorResult<T>;
+      try {
+        result = await Promise.race([pending, aborted]);
+      } catch (error) {
+        // Aborted while waiting: close the source without awaiting it (an
+        // async generator queues return() behind its in-flight next()).
+        // If the source itself threw, it is already finished: leave it.
+        if (!sourceThrew) Promise.resolve(it.return?.()).catch(() => {});
+        throw error;
+      }
+      if (result.done) return defaultValue as D;
+      if (i >= n) {
+        await it.return?.();
+        return result.value;
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 };
 
 /**
