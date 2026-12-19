@@ -32,7 +32,13 @@ const naturals = (opts: { throwAt?: number } = {}) => closable((i) => i, opts);
 
 test("product: an infinite first input streams, last input varies fastest", () => {
   const first = naturals();
-  assert.deepStrictEqual(takeN(product(first.iterable, [1, 2]), 5), [[0, 1], [0, 2], [1, 1], [1, 2], [2, 1]]);
+  assert.deepStrictEqual(takeN(product(first.iterable, [1, 2]), 5), [
+    [0, 1],
+    [0, 2],
+    [1, 1],
+    [1, 2],
+    [2, 1],
+  ]);
 });
 
 test("product: pull counts for a lazy first input", () => {
@@ -87,7 +93,13 @@ test("product: a throwing later input never opens the first", () => {
 
 test("product: exhausting a finite first input does not close it", () => {
   const first = closable([1, 2]);
-  assert.deepStrictEqual([...product(first.iterable, ["x"])], [[1, "x"], [2, "x"]]);
+  assert.deepStrictEqual(
+    [...product(first.iterable, ["x"])],
+    [
+      [1, "x"],
+      [2, "x"],
+    ],
+  );
   assert.equal(first.stats.opened, 1);
   assert.equal(first.stats.closed, 0, "a source that finished on its own is not closed");
 });
@@ -167,7 +179,14 @@ test("product: a repeated later one-shot is shared; a lazy first one-shot stays 
     yield 1;
     yield 2;
   })();
-  assert.deepStrictEqual([...product(first, later, later)], refProduct([["a", "b"], [1, 2], [1, 2]]));
+  assert.deepStrictEqual(
+    [...product(first, later, later)],
+    refProduct<unknown>([
+      ["a", "b"],
+      [1, 2],
+      [1, 2],
+    ]),
+  );
 });
 
 test("product: fresh tuple per yield with a lazy first input", () => {

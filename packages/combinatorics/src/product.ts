@@ -20,6 +20,14 @@ function* productOfPools<T>(pools: ReadonlyArray<ReadonlyArray<T>>): Generator<T
   }
 }
 
+/** Open an iterator over `input`, or throw a `TypeError` if it is not iterable. */
+function openIterator<T>(input: Iterable<T>, what: string): Iterator<T> {
+  if (input == null || typeof (input as Iterable<T>)[Symbol.iterator] !== "function") {
+    throw new TypeError(`${what} must be iterable`);
+  }
+  return input[Symbol.iterator]();
+}
+
 /**
  * Cartesian product of the inputs, in Python's `itertools.product` order: the
  * LAST input varies fastest.
@@ -27,20 +35,88 @@ function* productOfPools<T>(pools: ReadonlyArray<ReadonlyArray<T>>): Generator<T
  * - Zero inputs yield exactly one empty tuple; any empty input yields nothing.
  * - Every tuple is a fresh array, typed as a tuple: `product([1, 2], ["a"])` is
  *   a `Generator<[number, string]>`.
- * - **Buffering.** Like CPython, all inputs are drained completely before the
- *   first tuple is produced (so an infinite input never returns, and a finite
- *   input iterator is exhausted, not left open). Nothing runs until the first
- *   `next()`. If an input's iteration throws, the error propagates and nothing is
- *   yielded.
- * - **Identity sharing.** Each distinct input object is buffered once. Passing
- *   the same one-shot generator or iterator in several positions, as in
+ * - **Lazy first input, buffered later inputs** (as Rust's `cartesian_product`).
+ *   The FIRST input is consumed lazily, one element at a time, so
+ *   `product(naturals, [1, 2])` streams `[0, 1], [0, 2], [1, 1], ...`. Every LATER
+ *   input is drained completely, once, before the first tuple (an infinite later
+ *   input never returns). The later inputs are buffered before the first input is
+ *   opened: if one of them is empty, or throws, the first input is never opened.
+ *   Nothing runs until the first `next()`. With a single input, one-element
+ *   tuples stream lazily.
+ * - **Closing.** If the consumer stops early (`return()`, `break`) or throws, the
+ *   first input's iterator is closed exactly once. An input whose own `next()`
+ *   threw is never closed, and one that ran to completion is not closed either.
+ * - **Identity sharing.** Each distinct input object is buffered once. Passing the
+ *   same one-shot generator or iterator in several positions, as in
  *   `product(g, g)`, gives the same result as `product(arr, arr)` for
- *   `arr = [...g]`, rather than an empty second copy. (To get independent copies
- *   of a one-shot source, pass separate iterators.)
+ *   `arr = [...g]`, rather than an empty second copy. If the first input's
+ *   identity also appears in a later position it is buffered fully first, so that
+ *   call is not lazy. (To get independent copies of a one-shot source, pass
+ *   separate iterators.)
+ * - **Non-iterables.** The first input must be iterable or a `TypeError` is thrown
+ *   on the first `next()`; later inputs are buffered with `Array.from`, so
+ *   `null`/`undefined` throw `TypeError` and array-likes are accepted.
+ *
+ * To enumerate several infinite inputs fairly, use a diagonal product; to make
+ * later dimensions depend on earlier values, use {@link dependentProduct}.
  */
 export function* product<T extends unknown[]>(...inputs: { [K in keyof T]: Iterable<T[K]> }): Generator<T> {
-  const pools = bufferByIdentity(inputs as ReadonlyArray<Iterable<unknown>>);
-  yield* productOfPools(pools) as Generator<T>;
+  const all = inputs as ReadonlyArray<Iterable<unknown>>;
+  if (all.length === 0) {
+    yield [] as unknown as T;
+    return;
+  }
+  const first = all[0];
+  const laterInputs = all.slice(1);
+  let firstBuffered: unknown[] | undefined;
+  let later: unknown[][];
+  if (laterInputs.includes(first)) {
+    // Shared identity: buffer everything (first input first), then it is no longer lazy.
+    const pools = bufferByIdentity(all);
+    firstBuffered = pools[0];
+    later = pools.slice(1);
+  } else {
+    later = bufferByIdentity(laterInputs);
+  }
+  for (const pool of later) if (pool.length === 0) return;
+  const k = later.length;
+  const indices: number[] = new Array(k).fill(0);
+
+  const it: Iterator<unknown> =
+    firstBuffered !== undefined ? firstBuffered[Symbol.iterator]() : openIterator(first, "product: first input");
+  let open = firstBuffered === undefined;
+  try {
+    while (true) {
+      let step: IteratorResult<unknown>;
+      try {
+        step = it.next();
+      } catch (error) {
+        open = false; // the source threw itself: never close it
+        throw error;
+      }
+      if (step.done) {
+        open = false;
+        return;
+      }
+      indices.fill(0);
+      while (true) {
+        const tuple: unknown[] = new Array(k + 1);
+        tuple[0] = step.value;
+        for (let i = 0; i < k; i++) tuple[i + 1] = later[i][indices[i]];
+        yield tuple as T;
+        let i = k - 1;
+        while (i >= 0) {
+          indices[i]++;
+          if (indices[i] < later[i].length) break;
+          indices[i] = 0;
+          i--;
+        }
+        if (i < 0) break;
+      }
+    }
+  } finally {
+    if (open) it.return?.();
+  }
 }
 
 /**

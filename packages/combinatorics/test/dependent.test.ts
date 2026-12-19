@@ -32,7 +32,14 @@ function closable<T>(items: T[] | ((i: number) => T), opts: { throwAt?: number }
 
 test("dependentProduct: pairs a < b", () => {
   const out = [...dependentProduct([1, 2, 3, 4], (a) => [1, 2, 3, 4].filter((b) => b > a))];
-  assert.deepStrictEqual(out, [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]]);
+  assert.deepStrictEqual(out, [
+    [1, 2],
+    [1, 3],
+    [1, 4],
+    [2, 3],
+    [2, 4],
+    [3, 4],
+  ]);
 });
 
 test("dependentProduct: makers receive the whole prefix as spread arguments", () => {
@@ -50,7 +57,10 @@ test("dependentProduct: makers receive the whole prefix as spread arguments", ()
       },
     ),
   ];
-  assert.deepStrictEqual(out, [[1, 10, 11], [2, 20, 22]]);
+  assert.deepStrictEqual(out, [
+    [1, 10, 11],
+    [2, 20, 22],
+  ]);
   assert.deepStrictEqual(seen, [[1], [1, 10], [2], [2, 20]]);
 });
 
@@ -78,20 +88,36 @@ test("dependentProduct: lazy at every level, depth first (pull counts)", () => {
     log.push(a);
     return [a, a + 100];
   });
-  assert.deepStrictEqual(takeN(g, 3), [[0, 0], [0, 100], [1, 1]]);
+  assert.deepStrictEqual(takeN(g, 3), [
+    [0, 0],
+    [0, 100],
+    [1, 1],
+  ]);
   assert.equal(first.stats.pulled, 2);
   assert.deepStrictEqual(log, [0, 1], "makers run only when their prefix is reached");
   assert.equal(first.stats.closed, 1, "takeN breaks out, closing the generator and the first input");
 });
 
 test("dependentProduct: infinite last level with a bounded take; infinite first with a bounded take", () => {
-  const out = takeN(dependentProduct([1, 2], (a) => closable((i) => a * 1000 + i).iterable), 4);
-  assert.deepStrictEqual(out, [[1, 1000], [1, 1001], [1, 1002], [1, 1003]]);
+  const out = takeN(
+    dependentProduct([1, 2], (a) => closable((i) => a * 1000 + i).iterable),
+    4,
+  );
+  assert.deepStrictEqual(out, [
+    [1, 1000],
+    [1, 1001],
+    [1, 1002],
+    [1, 1003],
+  ]);
   const out2 = takeN(
     dependentProduct(closable((i) => i).iterable, (a) => [a, -a]),
     3,
   );
-  assert.deepStrictEqual(out2, [[0, 0], [0, -0], [1, 1]]);
+  assert.deepStrictEqual(out2, [
+    [0, 0],
+    [0, -0],
+    [1, 1],
+  ]);
 });
 
 test("dependentProduct: fresh tuple per yield; makers cannot corrupt the prefix by mutating arguments", () => {
@@ -242,9 +268,7 @@ test("dependentProduct: matches a hand-written nested-loop reference on random s
         const f3 = (a: number, b: number, c: number) => Array.from({ length: (a + b + c + m3) % 3 }, (_, i) => i - c);
         const ref: number[][] = [];
         for (const a of first)
-          for (const b of f1(a))
-            for (const c of f2(a, b))
-              for (const d of f3(a, b, c)) ref.push([a, b, c, d]);
+          for (const b of f1(a)) for (const c of f2(a, b)) for (const d of f3(a, b, c)) ref.push([a, b, c, d]);
         assert.deepStrictEqual([...dependentProduct(first, f1, f2, f3)], ref);
         // generator-valued dimensions give the same result
         const asGen = (f: (...p: number[]) => number[]) =>
@@ -252,7 +276,14 @@ test("dependentProduct: matches a hand-written nested-loop reference on random s
             yield* f(...p);
           };
         assert.deepStrictEqual(
-          [...dependentProduct(first, asGen(f1) as typeof f1, asGen(f2) as typeof f2, asGen(f3) as typeof f3)],
+          [
+            ...dependentProduct(
+              first,
+              asGen(f1) as unknown as typeof f1,
+              asGen(f2) as unknown as typeof f2,
+              asGen(f3) as unknown as typeof f3,
+            ),
+          ],
           ref,
         );
       },

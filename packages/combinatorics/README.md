@@ -28,7 +28,8 @@ The counting counterparts (`Combinatorics.binomial`, `permutationsCount`, ...) l
 
 | Function | Yields | Notes |
 |---|---|---|
-| `product(...inputs)` | `T[]` tuples, last input varies fastest | `Generator<[A, B, ...]>`: each input's element type is a tuple slot. Zero inputs: one empty tuple. Any empty input: nothing |
+| `product(...inputs)` | `T[]` tuples, last input varies fastest | `Generator<[A, B, ...]>`: each input's element type is a tuple slot. Zero inputs: one empty tuple. Any empty input: nothing. The first input is lazy, later inputs are buffered (see below) |
+| `dependentProduct(first, ...makers)` | tuples whose later dimensions are built from the earlier values | Depth first, lazy at every level, prunes on empty. Typed for 1 to 6 dimensions |
 | `cartesianPower(input, n)` | all `n`-tuples from `input` with replacement | `n = 0`: one empty tuple. Replaces Python's `product(x, repeat=n)` |
 | `permutationsWithReplacement` | | Documented alias of `cartesianPower` |
 | `diagonalProduct(...inputs)` | the same tuples as `product`, by increasing index sum | Works with infinite inputs. `Generator<[A, B, ...]>`. See "Fair (diagonal) product" |
@@ -38,6 +39,7 @@ The counting counterparts (`Combinatorics.binomial`, `permutationsCount`, ...) l
 
 Each is also importable from a subpath: `@johnhenry/combinatorics/product`,
 `/diagonal`, `/permutations`, `/combinations`.
+`/permutations`, `/combinations`, `/dependent`.
 
 Positions are what is chosen, not values: `permutations([1, 1])` yields `[1, 1]` twice,
 as Python does. Every yielded tuple is a fresh array you may mutate. All algorithms are
@@ -45,18 +47,75 @@ iterative (no recursion limit).
 
 ## Semantics worth knowing
 
-**Buffering.** Every input is drained completely before the first result is produced
-(CPython does the same). Nothing runs until the first `next()`. Consequences: an infinite
-input never returns; a finite input iterator is exhausted, never left open; if an input's
-iteration throws, that error propagates from the first `next()` and nothing is yielded.
-Memory is bounded by the input sizes, not by the number of results.
+**Buffering (`permutations`, `combinations`, `cartesianPower`).** Every input is drained
+completely before the first result is produced (CPython does the same). Nothing runs until
+the first `next()`. Consequences: an infinite input never returns; a finite input iterator
+is exhausted, never left open; if an input's iteration throws, that error propagates from the
+first `next()` and nothing is yielded. Memory is bounded by the input sizes, not by the
+number of results.
+
+**`product` is lazy in its first input** (as Rust's `cartesian_product`). The first input is
+consumed one element at a time, so `product(naturals, [1, 2])` streams `[0,1], [0,2],
+[1,1], [1,2], [2,1], ...`. Every later input is buffered completely, once, before the first
+tuple. Order is unchanged: the last input varies fastest.
+
+- The later inputs are buffered first. If any of them is empty, or throws while buffering,
+  the first input is never opened (and so never needs closing).
+- Early exit (`return()`, `break`) or a consumer error closes the first input's iterator
+  exactly once. An input whose own `next()` threw is never closed, and one that ran to the
+  end is not closed either.
+- One input: one-element tuples stream lazily. Zero inputs: one empty tuple.
+- Only the first input is lazy. An infinite later input never finishes buffering, and a
+  product of several infinite inputs is not fair here: use a diagonal order for that.
+- **Change from 0.0.x:** the first input is no longer exhausted before the first yield.
 
 **Identity sharing in `product`.** Each distinct input *object* is buffered once. So
 `product(g, g)` with the same one-shot generator or iterator in both positions equals
 `product(arr, arr)` for `arr = [...g]`, instead of silently producing nothing because the
 second copy is already exhausted. To get independent copies of a one-shot source, pass
 separate iterators. Arrays and other re-iterables are unaffected (they give the same
-result either way).
+result either way). If the first input's identity also appears in a later position it is
+buffered fully first, so that call is not lazy.
+
+**`dependentProduct(first, ...makers)`** generates later dimensions from earlier values.
+Each maker receives every value chosen so far as spread arguments and returns an iterable
+(array, generator, `Set`, ...):
+
+```ts
+import { dependentProduct } from "@johnhenry/combinatorics";
+
+// pairs a < b
+[...dependentProduct([1, 2, 3], (a) => [1, 2, 3].filter((b) => b > a))];
+// [[1,2],[1,3],[2,3]]                                  Generator<[number, number]>
+
+// valid sizes per colour: the size list depends on the colour
+const sizes = { red: ["S", "M"], blue: ["L"], green: [] };
+[...dependentProduct(Object.keys(sizes), (c) => sizes[c], (_c, s) => [s + "!"])];
+// [["red","S","S!"],["red","M","M!"],["blue","L","L!"]]   (green is pruned)
+```
+
+- **Pruning.** A maker returning an empty iterable cuts that whole subtree, so backtracking
+  searches (N-queens style: each maker returns only the safe columns) never visit dead
+  branches. See `examples/lazy-and-dependent.mjs`.
+- **Depth first and lazy at every level.** Only the iterators on the current path are open;
+  nothing is buffered, makers run only when their prefix is reached, nothing runs until the
+  first `next()`. Iterative with an explicit stack, so depth is not limited by the call
+  stack. `dependentProduct(first)` with no makers yields one-element tuples. Each tuple is
+  a fresh array.
+- **Infinite iterables.** Fine at any level if the consumer takes a bounded prefix, but the
+  search is depth first and not fair: an infinite level starves every later value of the
+  levels above it (the first dimension never advances while a deeper level is infinite). For
+  independent infinite dimensions use a diagonal product.
+- **Closing.** Early exit, a consumer error or a throwing maker closes every open iterator
+  on the path exactly once, deepest first, then propagates. An iterator whose own `next()`
+  threw is never closed; one that ran to the end is not closed either.
+- **Non-iterables.** The first input and each maker result must be iterable. Anything else
+  (for instance `undefined` from a maker that forgot to `return`) throws a `TypeError` from
+  `next()` after closing the open iterators. `product` follows the same rule for its first
+  input; its later inputs go through `Array.from`, so `null` and `undefined` throw a
+  `TypeError` and array-likes are accepted.
+- Typed overloads give precise tuples for 1 to 6 dimensions (each maker's parameters are the
+  earlier element types); more dimensions fall back to `Generator<unknown[]>`.
 
 **Invalid `r` (and `n`) yields nothing.** `r` is valid only if it is a `number`, an
 integer and `>= 0` (`-0` counts as 0). Anything else (`-1`, `1.5`, `NaN`, `Infinity`,
@@ -111,6 +170,9 @@ const pairs = diagonalProduct(naturals(), ["a", "b"]);   // Generator<[number, s
 
 ## Non-goals (for now)
 
+- **No fairness over infinite inputs.** `product` streams its first input only, and
+  `dependentProduct` is depth first. A fair (diagonal-order) product for several infinite
+  inputs is planned, not built.
 - **No async variants.** Planned; sync iterables only today.
 - **`diagonalProduct`: no order within a shell, and no "box shell" order.** Shells are
   index sums only (the tuple bound above is `C(s + n, n) - 1`). An order by maximum
@@ -198,3 +260,5 @@ value's first appearance. **"Equal" means SameValueZero** (a `Map` key): `NaN` e
   later release. Random access by index is the building block for it.
 - No `nth` for the multiset enumerators.
 - No negative (from-the-end) indices.
+Differences: `product` is now typed as a tuple, shares buffers for repeated one-shot
+inputs, and streams its first input lazily.

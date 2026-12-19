@@ -43,6 +43,10 @@
     "./multiset": {
       "types": "./dist/multiset.d.ts",
       "import": "./dist/multiset.js"
+    },
+    "./dependent": {
+      "types": "./dist/dependent.d.ts",
+      "import": "./dist/dependent.js"
     }
   },
   "sideEffects": false,
