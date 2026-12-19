@@ -104,3 +104,5 @@ npm test           # run the node:test suite
 npm run typecheck  # tsc --noEmit (src/ only, matching this monorepo's convention)
 npm run build      # emit ./dist (ESM + .d.ts)
 ```
+
+**CommonJS:** `require("@johnhenry/math-prototype-patch")` works on Node.js >= 22.12 (`require(esm)`; the entry and `./global`; it shares one `@johnhenry/math` instance with `import`): the package is ESM-only and ships no CJS build, so it can be `require()`d only because none of its modules uses top-level `await`. Any entry point that did would throw `ERR_REQUIRE_ASYNC_MODULE`.

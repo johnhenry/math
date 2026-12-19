@@ -12,6 +12,8 @@ arrays back.
 npm install @johnhenry/math-sample
 ```
 
+**CommonJS:** `require("@johnhenry/math-sample")` works on Node.js >= 22.12 (`require(esm)`) (the entry and `./expr`): the package is ESM-only and ships no CJS build, so it can be `require()`d only because none of its modules uses top-level `await`. Any entry point that did would throw `ERR_REQUIRE_ASYNC_MODULE`.
+
 ```ts
 import { sampleAdaptive, samplesToSvgPath, axesToSvg, niceTicks } from "@johnhenry/math-sample";
 import { compileExpression } from "@johnhenry/math-sample/expr"; // needs @johnhenry/math

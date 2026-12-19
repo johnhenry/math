@@ -27,6 +27,8 @@ via Node's built-in type stripping).
 npm install @johnhenry/math
 ```
 
+**CommonJS:** `require("@johnhenry/math")` works on Node.js >= 22.12 (`require(esm)`): the package is ESM-only and ships no CJS build, so it can be `require()`d only because none of its modules uses top-level `await`. Any entry point that did would throw `ERR_REQUIRE_ASYNC_MODULE`.
+
 To work on the library itself from within this monorepo:
 
 ```bash

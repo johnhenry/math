@@ -10,11 +10,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./expr": {
       "types": "./dist/expr.d.ts",
-      "import": "./dist/expr.js"
+      "import": "./dist/expr.js",
+      "default": "./dist/expr.js"
     }
   },
   "sideEffects": false,
@@ -27,6 +29,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test:build": "npm run build && node scripts/require-esm-smoke-test.cjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test --experimental-strip-types 'test/**/*.test.ts'",
     "lint": "biome lint .",

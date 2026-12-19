@@ -10,7 +10,8 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     }
   },
   "sideEffects": false,
@@ -25,7 +26,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test --experimental-strip-types 'test/**/*.test.ts'",
     "test:coverage": "node --test --experimental-test-coverage --experimental-strip-types 'test/**/*.test.ts'",
-    "test:build": "npm run build && node scripts/smoke.mjs",
+    "test:build": "npm run build && node scripts/smoke.mjs && node scripts/require-esm-smoke-test.cjs",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "check": "biome check .",
