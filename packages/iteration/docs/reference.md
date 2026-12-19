@@ -546,7 +546,7 @@ Decorate Asynchronous Channel with websocket
 
 ### function zipSync
 
-Zips synchronous iterators
+Zips synchronous iterables: `zipSync(iterables, { mode, padding })`; see the readme.
 
 | Parameter   | Type         | Description |
 | :---------- | :----------- | :---------- |
@@ -1090,7 +1090,7 @@ Decorate Asynchronous Channel with websocket
 
 ## function zipSync
 
-Zips synchronous iterators
+Zips synchronous iterables: `zipSync(iterables, { mode, padding })`; see the readme.
 
 | Parameter   | Type         | Description |
 | :---------- | :----------- | :---------- |

@@ -40,8 +40,8 @@ rather than because JavaScript needs it anymore.
 | `count` | `countSync`, `countBigSync` | `countAsync`, `countBigAsync` | requires an explicit `min`/`max`/`step`; not infinite-by-default the way Python's `count()` is unless `max` is omitted |
 | `chain` | `chainSync` | `chainAsync` | alias of `concatSync`/`concatAsync`; variadic form |
 | `chain.from_iterable` | `flattenSync` | `flattenAsync` | single iterable-of-iterables argument; one level only, not recursive |
-| `zip` (builtin, stops at shortest) | `zipSync` | `zipAsync` | `zipAsync` pulls from every input in parallel each round, not sequentially |
-| `zip_longest` | `zipLongestSync` | `zipLongestAsync` | fills exhausted inputs with a given `fillValue` (first argument), vs. Python's `fillvalue=` keyword |
+| `zip` (builtin, stops at shortest) | `zipSync([a, b])` | `zipAsync([a, b])` | one iterable of iterables plus `{ mode, padding }`, like the native `Iterator.zip`; `mode: "strict"` is Python's `strict=True`; `zipAsync` pulls from every input in parallel each round, not sequentially |
+| `zip_longest` | `zipSync([a, b], { mode: "longest", padding })` | `zipAsync(..., { mode: "longest", padding })` | per-input padding values; `zipLongestSync(fillValue, ...iterables)` is a deprecated wrapper |
 | `islice` | `isliceSync` | `isliceAsync` | same overload shape: `(iterable, stop)` or `(iterable, start, stop, step)` |
 | `takewhile` / `dropwhile` | `takeWhileSync` / `dropWhileSync` | `takeWhileAsync` / `dropWhileAsync` | direct ports; predicate-based complements to this library's numeric `take`/`drop` transducers |
 | `compress` | `compressSync` | `compressAsync` | direct port — filters by a parallel boolean iterable rather than a predicate function |

@@ -281,7 +281,12 @@ const conformance: Array<{
   {
     name: "longest with a padding generator",
     inputs: () => [[1], ["a", "b"]],
-    options: { mode: "longest", padding: gen([0, "z"]) },
+    options: {
+      mode: "longest",
+      get padding() {
+        return gen([0, "z"]);
+      },
+    },
     expected: [
       [1, "a"],
       [0, "b"],
@@ -410,7 +415,14 @@ describe("zip modes", () => {
     assert.strictEqual(left.state.returned, 1, "unused padding is closed once the padding is read");
     const exact = trackedSync([0, 0]);
     [...zipSync([[1], [2]], { mode: "longest", padding: exact.iterable })];
-    assert.strictEqual(exact.state.returned, 0);
+    assert.strictEqual(
+      exact.state.returned,
+      1,
+      "as the native method does, padding that was not seen to end is closed",
+    );
+    const short = trackedSync([0]);
+    [...zipSync([[1], [2]], { mode: "longest", padding: short.iterable })];
+    assert.strictEqual(short.state.returned, 0, "padding that ran out is not closed");
   });
 
   test("an invalid mode is a TypeError at call time", () => {
