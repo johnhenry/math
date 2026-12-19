@@ -1,0 +1,71 @@
+{
+  "name": "@johnhenry/combinatorics",
+  "version": "0.0.0",
+  "description": "Enumerate Cartesian products, permutations and combinations (with and without replacement) as plain generators. Python itertools order, mapped-tuple typing for product, zero runtime dependencies.",
+  "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./product": {
+      "types": "./dist/product.d.ts",
+      "import": "./dist/product.js"
+    },
+    "./permutations": {
+      "types": "./dist/permutations.d.ts",
+      "import": "./dist/permutations.js"
+    },
+    "./combinations": {
+      "types": "./dist/combinations.d.ts",
+      "import": "./dist/combinations.js"
+    }
+  },
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "node --test --experimental-strip-types 'test/**/*.test.ts'",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
+    "prepublishOnly": "npm run typecheck && npm run check && npm test && npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johnhenry/math.git",
+    "directory": "packages/combinatorics"
+  },
+  "keywords": [
+    "combinatorics",
+    "cartesian-product",
+    "permutations",
+    "combinations",
+    "itertools",
+    "generator",
+    "typescript"
+  ],
+  "author": "John Henry",
+  "license": "MIT",
+  "devDependencies": {
+    "@johnhenry/math": "^0.3.0",
+    "@types/node": "^22.10.0",
+    "fast-check": "^4.8.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=26.0.0"
+  }
+}

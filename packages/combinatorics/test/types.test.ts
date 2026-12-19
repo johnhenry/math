@@ -1,0 +1,31 @@
+// Compile-time assertions: `npm run typecheck` fails if any of these stop holding.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { cartesianPower, combinations, permutations, product } from "../src/index.ts";
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+function assertType<_T extends true>() {}
+
+test("product is typed as a tuple generator", () => {
+  const a = product([1, 2], ["a"]);
+  assertType<Equal<typeof a, Generator<[number, string]>>>();
+  const b = product([1], ["a"], [true]);
+  assertType<Equal<typeof b, Generator<[number, string, boolean]>>>();
+  const c = product();
+  assertType<Equal<typeof c, Generator<[]>>>();
+  const d = product(new Set(["x"]));
+  assertType<Equal<typeof d, Generator<[string]>>>();
+  // @ts-expect-error an input must be iterable
+  product([1], 5);
+  assert.ok(true);
+});
+
+test("other generators yield arrays of the element type", () => {
+  const p = permutations([1, 2]);
+  assertType<Equal<typeof p, Generator<number[]>>>();
+  const c = combinations("ab", 1);
+  assertType<Equal<typeof c, Generator<string[]>>>();
+  const w = cartesianPower([true], 2);
+  assertType<Equal<typeof w, Generator<boolean[]>>>();
+  assert.ok(true);
+});
