@@ -1,5 +1,16 @@
 # @johnhenry/math-prototype-patch
 
+## 0.0.3
+
+### Patch Changes
+
+- 111bdd7: Ship the MIT `LICENSE` file in the npm tarball. `package.json` already declared `license: MIT`, but the package directory had no license file, so `npm pack` published none.
+- 344e6e4: `require("@johnhenry/math-prototype-patch")` and its `./global` subpath work from CommonJS: the `exports` entries had only `types` and `import` conditions, so Node threw `ERR_PACKAGE_PATH_NOT_EXPORTED`; each now has a `default` condition pointing at the same file. A `require()` and an `import()` of `@johnhenry/math` return the same classes (no dual-package instance); a `test:build` smoke test asserts it, and a test fails if an `exports` entry lacks `import` or `default`.
+- Updated dependencies [d135aac]
+- Updated dependencies [111bdd7]
+- Updated dependencies [344e6e4]
+  - @johnhenry/math@0.3.1
+
 ## 0.0.2
 
 ### Patch Changes
