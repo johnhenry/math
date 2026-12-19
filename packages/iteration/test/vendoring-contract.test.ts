@@ -221,6 +221,8 @@ interface TableEntry {
   args: (mod: Record<string, any>) => unknown[];
   input: unknown[];
   expected: unknown[];
+  /** The export is itself a transducer (like `cat`), not a function that builds one. */
+  direct?: true;
 }
 
 /**
@@ -239,6 +241,28 @@ const transducerTable = (seen: unknown[]): Record<string, TableEntry> => ({
   interpose: { args: () => [0], input: [1, 2, 3], expected: [1, 0, 2, 0, 3] },
   partitionBy: { args: () => [], input: [1, 1, 2], expected: [[1, 1], [2]] },
   tap: { args: () => [(x: unknown) => seen.push(x)], input: [1, 2], expected: [1, 2] },
+  takeWhile: { args: () => [(x: number) => x < 3], input: [1, 2, 3, 1], expected: [1, 2] },
+  dropWhile: { args: () => [(x: number) => x < 2], input: [1, 2, 1], expected: [2, 1] },
+  flatMap: { args: () => [(x: number) => [x, x]], input: [1, 2], expected: [1, 1, 2, 2] },
+  cat: { args: () => [], input: [[1, 2], [3]], expected: [1, 2, 3], direct: true },
+  window: {
+    args: () => [2],
+    input: [1, 2, 3],
+    expected: [
+      [1, 2],
+      [2, 3],
+    ],
+  },
+  distinct: { args: () => [], input: [1, 1, 2, 1], expected: [1, 2] },
+  enumerate: {
+    args: () => [],
+    input: ["a", "b"],
+    expected: [
+      [0, "a"],
+      [1, "b"],
+    ],
+  },
+  scan: { args: () => [(acc: number, x: number) => acc + x, 0], input: [1, 2, 3], expected: [1, 3, 6] },
 });
 
 // The join, replayed the way the downstream app does it, then used.
@@ -293,8 +317,8 @@ test("the joined push module evaluates and transducePush works from it", async (
     );
     for (const name of exported) {
       assert.equal(typeof mod[name], "function", `${name} is not exported by the joined module`);
-      const { args, input, expected } = table[name]!;
-      const run = mod.transducePush(mod[name](...args(mod)));
+      const { args, input, expected, direct } = table[name]!;
+      const run = mod.transducePush(direct ? mod[name] : mod[name](...args(mod)));
       const got: unknown[] = [];
       for (const item of input) got.push(...run.step(item));
       got.push(...run.complete());

@@ -387,3 +387,216 @@ export const tap =
       fn(item);
       return conjoin(init, item);
     });
+
+/**
+ * Create a transducer that passes items on while `predicate` holds and stops
+ * at the first item that fails it. The failing item is not emitted, and the
+ * source is closed without being read again. Items emitted earlier by the
+ * same step (a `flatMap` upstream) are kept. The transducer counterpart to
+ * `takeWhileSync`/`takeWhileAsync`.
+ * @kind function
+ * @name takeWhile
+ * @param predicate boolean function; the first item for which it is false ends the stream
+ * @returns transducer
+ * @see dropWhile
+ * @see take
+ */
+export const takeWhile =
+  <In>(predicate: (item: In) => boolean): Transducer<In, In> =>
+  (conjoin) => {
+    // Remembered, like take's count: an upstream `.complete` flush (partitionBy, group) or a
+    // step that dropped the mark can call this step again after it has stopped.
+    let done = false;
+    return forwardComplete(conjoin, (init, item) => {
+      if (done) return HALT;
+      if (predicate(item)) return conjoin(init, item);
+      done = true;
+      // Emit what the buffer holds, then stop (HALT would discard it).
+      (init as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER] = true;
+      return init;
+    });
+  };
+
+/**
+ * Create a transducer that drops items while `predicate` holds and passes
+ * everything from the first item that fails it onward (the predicate is not
+ * called again after that). The transducer counterpart to
+ * `dropWhileSync`/`dropWhileAsync`.
+ * @kind function
+ * @name dropWhile
+ * @param predicate boolean function; items are dropped while it is true
+ * @returns transducer
+ * @see takeWhile
+ * @see drop
+ */
+export const dropWhile = <In>(predicate: (item: In) => boolean): Transducer<In, In> => {
+  return (conjoin) => {
+    let dropping = true;
+    return forwardComplete(conjoin, (init, item) => {
+      if (dropping && predicate(item)) return init;
+      dropping = false;
+      return conjoin(init, item);
+    });
+  };
+};
+
+/**
+ * Create a transducer that maps each item to an iterable and emits every
+ * element of it, in order. Output size is unbounded and linear: elements go
+ * straight onto the emission buffer. If a later step stops early (`take(n)`
+ * downstream), the rest of the iterable is not read and it is closed. `fn`
+ * must return a synchronous iterable (an array, Set, string, generator);
+ * anything else throws a `TypeError`.
+ * @kind function
+ * @name flatMap
+ * @param fn maps an item to an iterable of items to emit
+ * @returns transducer
+ * @see cat
+ */
+export const flatMap =
+  <In, Out>(fn: (item: In) => Iterable<Out>): Transducer<In, Out> =>
+  (conjoin) =>
+    forwardComplete(conjoin, (init, item) => {
+      for (const element of fn(item)) {
+        const out = conjoin(init, element);
+        if (out === HALT) return HALT;
+        init = out;
+        // A later step wants nothing more: keep the mark, stop reading (the break closes the iterable).
+        if ((init as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER]) break;
+      }
+      return init;
+    });
+
+/**
+ * A transducer that flattens one level: each item must be an iterable, and
+ * its elements are emitted in order. `flatMap` with the identity function.
+ * It is a transducer itself, not a function that returns one: write
+ * `transduceSync(cat)`, not `transduceSync(cat())`.
+ * @kind constant
+ * @name cat
+ * @see flatMap
+ */
+export const cat: Transducer<Iterable<unknown>, unknown> = flatMap((item: Iterable<unknown>) => item);
+
+/**
+ * Create a transducer that emits sliding windows of `size` consecutive
+ * items, as arrays, once full: nothing is emitted for fewer than `size`
+ * items (there is no trailing partial window), and each emission is a fresh
+ * array that the caller may keep or change. After the first window, a new
+ * one is emitted every `every` items (`every = 1`: fully overlapping;
+ * `every = size`: the same as `group` without the partial tail; larger than
+ * `size`: items between windows are skipped). Holds up to `size` items;
+ * `held()`/`drop()` see them. Throws a `RangeError` at creation unless both
+ * arguments are integers `>= 1`.
+ * @kind function
+ * @name window
+ * @param size items per window
+ * @param every how many new items between emissions (default 1)
+ * @returns transducer
+ * @see group
+ */
+export const window = <In>(size: number, every = 1): Transducer<In, In[]> => {
+  checkSize("window", size, 1, false);
+  checkSize("window every", every, 1, false);
+  return (conjoin) => {
+    const items: In[] = [];
+    // Items still needed before the next emission.
+    let pending = size;
+    const step: ReducerStep<In> = (init, item) => {
+      items.push(item);
+      if (items.length > size) items.shift();
+      if (pending > 0) pending--;
+      if (pending === 0 && items.length === size) {
+        pending = every;
+        return conjoin(init, items.slice());
+      }
+      return init;
+    };
+    return holding(
+      conjoin,
+      forwardComplete(conjoin, step),
+      () => [...items],
+      (predicate) => dropFrom(items, predicate),
+    );
+  };
+};
+
+/**
+ * Create a transducer that emits each item the first time its key is seen,
+ * anywhere in the stream (the global counterpart of the consecutive-only
+ * `dedupe`). Keys are compared with a `Set` (SameValueZero: `NaN` equals
+ * `NaN`), and every distinct key is remembered for the whole run, so memory
+ * grows with the number of distinct keys: do not use it on an unbounded
+ * stream of unique keys. `held()` lists the keys and `drop()` forgets the
+ * ones its predicate matches (an equal item then passes again).
+ * @kind function
+ * @name distinct
+ * @param keyFn maps an item to the key duplicates are compared by
+ * @returns transducer
+ * @see dedupe
+ * @see uniqueSync
+ */
+export const distinct =
+  <In>(keyFn: (item: In) => unknown = (x) => x): Transducer<In, In> =>
+  (conjoin) => {
+    const seen = new Set<unknown>();
+    return holding(
+      conjoin,
+      forwardComplete(conjoin, (init, item) => {
+        const key = keyFn(item);
+        if (seen.has(key)) return init;
+        seen.add(key);
+        return conjoin(init, item);
+      }),
+      () => [...seen],
+      (predicate) => {
+        let dropped = 0;
+        for (const key of [...seen]) {
+          if (predicate(key)) {
+            seen.delete(key);
+            dropped++;
+          }
+        }
+        return dropped;
+      },
+    );
+  };
+
+/**
+ * Create a transducer that emits `[index, item]` pairs, counting from
+ * `start` (default 0). Throws a `RangeError` at creation unless `start` is
+ * an integer. The transducer counterpart to `enumerateSync`/`enumerateAsync`.
+ * @kind function
+ * @name enumerate
+ * @param start index of the first item
+ * @returns transducer
+ */
+export const enumerate = <In>(start = 0): Transducer<In, [number, In]> => {
+  if (!Number.isInteger(start)) throw new RangeError(`enumerate: expected an integer start, got ${String(start)}`);
+  return (conjoin) => {
+    let index = start;
+    return forwardComplete(conjoin, (init, item) => conjoin(init, [index++, item]));
+  };
+};
+
+/**
+ * Create a transducer that folds items into a running value and emits the
+ * value after every item: `scan(f, 0)` over `[1, 2, 3]` with addition emits
+ * `1, 3, 6`. The seed itself is **not** emitted, and the output has exactly
+ * as many items as the input. Rust's `Iterator::scan` and Python's
+ * `itertools.accumulate(xs, f, initial=0)` differ here: the latter emits the
+ * seed first (`0, 1, 3, 6`); to get that, put the seed in front of the
+ * source. This is `accumulate(fn, init)` with both arguments required (it has
+ * defaults for summing from 0); the state is fresh for each run. Throws a
+ * `TypeError` at creation if `fn` is not a function.
+ * @kind function
+ * @name scan
+ * @param fn combines the running value and an item into the next running value
+ * @param init the running value before the first item (not emitted)
+ * @returns transducer
+ * @see accumulate
+ */
+export const scan = <In, Acc>(fn: (accumulated: Acc, item: In) => Acc, init: Acc): Transducer<In, Acc> => {
+  if (typeof fn !== "function") throw new TypeError("scan: expected a function as the first argument");
+  return accumulate(fn, init);
+};

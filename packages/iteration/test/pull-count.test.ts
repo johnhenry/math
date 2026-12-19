@@ -11,7 +11,23 @@ import * as lib from "../src/index.ts";
 import { type ClosableAsync, type ClosableSync, closable, closableAsync, flush, takeN } from "./helpers.ts";
 
 const api = lib as unknown as Record<string, (...args: any[]) => any>;
-const { map, filter, take, drop, group, partitionBy, dedupe, interpose } = lib.transducers;
+const {
+  map,
+  filter,
+  take,
+  drop,
+  group,
+  partitionBy,
+  dedupe,
+  interpose,
+  takeWhile,
+  dropWhile,
+  flatMap,
+  window,
+  distinct,
+  enumerate,
+  scan,
+} = lib.transducers;
 
 type Src = ClosableSync | ClosableAsync;
 
@@ -162,6 +178,33 @@ for (const mode of ["sync", "async"] as const) {
       read: 2,
       pulled: 5,
     },
+    { name: `${suffix}(takeWhile(x < 3))`, run: (s) => t(takeWhile((x: number) => x < 3))(s), read: "all", pulled: 4 },
+    {
+      name: `${suffix}(takeWhile(true), take(3))`,
+      run: (s) =>
+        t(
+          takeWhile(() => true),
+          take(3),
+        )(s),
+      read: "all",
+      pulled: 3,
+    },
+    { name: `${suffix}(dropWhile(x < 2))`, run: (s) => t(dropWhile((x: number) => x < 2))(s), read: 3, pulled: 5 },
+    { name: `${suffix}(flatMap(x => [x, x]))`, run: (s) => t(flatMap((x: number) => [x, x]))(s), read: 3, pulled: 2 },
+    {
+      name: `${suffix}(flatMap(x => [x, x]), take(3))`,
+      run: (s) =>
+        t(
+          flatMap((x: number) => [x, x]),
+          take(3),
+        )(s),
+      read: "all",
+      pulled: 2,
+    },
+    { name: `${suffix}(window(2))`, run: (s) => t(window(2))(s), read: 2, pulled: 3 },
+    { name: `${suffix}(distinct)`, run: (s) => t(distinct())(s), read: 3, pulled: 3 },
+    { name: `${suffix}(enumerate)`, run: (s) => t(enumerate())(s), read: 3, pulled: 3 },
+    { name: `${suffix}(scan)`, run: (s) => t(scan((a: number, x: number) => a + x, 0))(s), read: 3, pulled: 3 },
   ];
   for (const c of tcases) cases.push([mode, c]);
 }

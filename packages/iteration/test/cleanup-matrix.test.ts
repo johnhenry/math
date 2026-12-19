@@ -241,6 +241,21 @@ const transducerRows: Array<[name: string, make: (w: Wrap) => unknown, cb?: bool
   ["dedupe", (w) => transducers.dedupe!(w((x: number) => x)), true],
   ["interpose", () => transducers.interpose!(",")],
   ["partitionBy", (w) => transducers.partitionBy!(w((x: number) => Math.floor(x / 2))), true],
+  ["takeWhile", (w) => transducers.takeWhile!(w(() => true)), true],
+  ["dropWhile", (w) => transducers.dropWhile!(w((x: number) => x < 2)), true],
+  ["flatMap", (w) => transducers.flatMap!(w((x: number) => [x, x])), true],
+  ["window", () => transducers.window!(2)],
+  ["distinct", (w) => transducers.distinct!(w((x: number) => x)), true],
+  ["enumerate", () => transducers.enumerate!()],
+  [
+    "scan",
+    (w) =>
+      transducers.scan!(
+        w((a: number, x: number) => a + x),
+        0,
+      ),
+    true,
+  ],
   [
     "accumulate",
     (w) =>
@@ -261,6 +276,28 @@ for (const [name, make, cb] of transducerRows) {
     cb,
   });
 }
+// cat takes iterables, so it follows a map that wraps each number
+add(
+  "transducers.cat",
+  "sync",
+  "stream",
+  (s, w) => api.transduceSync!(transducers.map!(w((x: number) => [x])), transducers.cat)(s),
+  { label: "transducers.cat via transduceSync", cb: true },
+);
+add(
+  "transducers.cat",
+  "async",
+  "stream",
+  (s, w) => api.transduceAsync!(transducers.map!(w((x: number) => [x])), transducers.cat)(s),
+  { label: "transducers.cat via transduceAsync", cb: true },
+);
+// fromTransducer: the sync and async functions it returns
+add("fromTransducer", "sync", "stream", (s) => api.fromTransducer!(transducers.group!(2)).sync(s), {
+  label: "fromTransducer (sync)",
+});
+add("fromTransducer", "async", "stream", (s) => api.fromTransducer!(transducers.group!(2)).async(s), {
+  label: "fromTransducer (async)",
+});
 add(
   "transduceSync",
   "sync",

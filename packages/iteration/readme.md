@@ -413,6 +413,108 @@ for (const x of transduceSync(logged)([1, 2, 3])) {
 }
 ```
 
+### `takeWhile` and `dropWhile`
+
+`takeWhile(predicate)` passes items while the predicate holds and stops at
+the first item that fails it. That item is not emitted and the source is
+closed without being read again. `dropWhile(predicate)` drops the leading
+items that satisfy the predicate and passes everything after (the predicate
+is not called again once an item has passed).
+
+```javascript
+import { takeWhile, dropWhile } from "@johnhenry/iteration/transducers";
+[...transduceSync(takeWhile((x) => x < 3))([1, 2, 3, 1])]; // [1, 2]
+[...transduceSync(dropWhile((x) => x < 3))([1, 2, 3, 1])]; // [3, 1]
+```
+
+### `flatMap` and `cat`
+
+`flatMap(fn)` maps each item to a synchronous iterable (array, Set, string,
+generator) and emits its elements in order. It handles outputs of any size in
+linear time, and a `take(n)` after it stops reading the iterable (and closes
+it) as soon as `n` items are out, so a `flatMap` that returns an infinite
+generator is safe in front of a `take`. `cat` flattens one level: it is
+`flatMap` with the identity function, and is a transducer itself, not a
+function that returns one.
+
+```javascript
+import { flatMap, cat } from "@johnhenry/iteration/transducers";
+[...transduceSync(flatMap((n) => Array(n).fill(n)))([1, 2, 3])]; // [1, 2, 2, 3, 3, 3]
+[...transduceSync(cat)([[1, 2], [], [3]])]; // [1, 2, 3]
+```
+
+### `window`
+
+`window(size, every = 1)` emits sliding windows of `size` consecutive items
+as arrays, only once full: input shorter than `size` emits nothing, and there
+is no trailing partial window (use `group` for chunks with a partial tail).
+Each emission is a fresh array. A new window is emitted every `every` items;
+with `every` larger than `size`, items between windows are skipped. Both
+arguments must be integers `>= 1`, or a `RangeError` is thrown when the
+transducer is created.
+
+```javascript
+import { window } from "@johnhenry/iteration/transducers";
+[...transduceSync(window(3))([1, 2, 3, 4])]; // [[1, 2, 3], [2, 3, 4]]
+[...transduceSync(window(2, 2))([1, 2, 3, 4, 5])]; // [[1, 2], [3, 4]]
+```
+
+### `distinct`
+
+`distinct(keyFn = identity)` emits an item the first time its key is seen
+anywhere in the stream. Unlike `dedupe`, which only skips *consecutive*
+repeats, it remembers every key in a `Set` (SameValueZero equality), so
+**its memory grows with the number of distinct keys**; do not point it at an
+unbounded stream of unique keys. `held()` lists the remembered keys and
+`drop(predicate)` forgets matching ones.
+
+```javascript
+import { distinct, dedupe } from "@johnhenry/iteration/transducers";
+[...transduceSync(distinct())([1, 2, 1, 3, 2])]; // [1, 2, 3]
+[...transduceSync(dedupe())([1, 1, 2, 1])]; // [1, 2, 1]
+```
+
+### `enumerate`
+
+`enumerate(start = 0)` emits `[index, item]` pairs. `start` must be an integer.
+
+```javascript
+import { enumerate } from "@johnhenry/iteration/transducers";
+[...transduceSync(enumerate(1))(["a", "b"])]; // [[1, "a"], [2, "b"]]
+```
+
+### `scan`
+
+`scan(fn, init)` emits the running accumulation after every item. The seed
+is **not** emitted, so the output has exactly as many items as the input:
+`scan((a, x) => a + x, 0)` over `[1, 2, 3]` gives `1, 3, 6`. Rust's
+`Iterator::scan` behaves the same way; Python's
+`itertools.accumulate(xs, f, initial=0)` emits the seed first (`0, 1, 3, 6`).
+`scan` is `accumulate(fn, init)` with both arguments required (`accumulate`
+alone defaults to summing from 0), and its state is fresh for every run.
+
+```javascript
+import { scan } from "@johnhenry/iteration/transducers";
+[...transduceSync(scan((a, x) => a + x, 0))([1, 2, 3])]; // [1, 3, 6]
+```
+
+### `fromTransducer`: one implementation, sync and async
+
+`fromTransducer(t)` returns `{ sync, async }`: `sync(xs)` is
+`transduceSync(t)(xs)` and `async(xs, options)` is `transduceAsync(t)(xs, options)`
+(the async one accepts sync or async iterables, and the `signal` option). Use
+it to write a stateful single-input operator once, as a transducer, and get
+both iterable forms with the driver owning closing and pull counts.
+
+```javascript
+import { fromTransducer, transducers } from "@johnhenry/iteration";
+const { sync: windowedSync, async: windowedAsync } = fromTransducer(transducers.window(2));
+[...windowedSync([1, 2, 3])]; // [[1, 2], [2, 3]]
+for await (const w of windowedAsync(asyncSource)) {
+  // ...
+}
+```
+
 Multiple different types of transducers can be applied.
 
 ```javascript
@@ -450,7 +552,8 @@ socket.onclose = () => pipe.complete().forEach(send); // a trailing "e", if any
 #### `held()` and `drop(predicate)`: see and let go of what a pipeline keeps
 
 Stateful transducers keep items between steps: a half-full `group`,
-`partitionBy`'s open run, `accumulate`'s running value, `dedupe`'s last key.
+`partitionBy`'s open run, `accumulate`'s running value, `dedupe`'s last key,
+`window`'s items, `distinct`'s keys.
 `pipe.held()` returns a copy of what is held (upstream stages first), and
 `pipe.drop(predicate)` lets go of the held items `predicate` matches and returns
 how many. Use it when something held must go (a value removed elsewhere, a
