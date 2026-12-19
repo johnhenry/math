@@ -66,6 +66,13 @@ const count = <N extends Numeric>(zero: N, one: N) => {
  * ```
  */
 export const countSync = count<number>(0, 1);
+/**
+ * Create a synchronous sequence of bigints. Like {@link countSync}, the upper bound is inclusive.
+ * @param min bigint at which to start iteration
+ * @param max last bigint of the sequence (inclusive)
+ * @param inc increment (positive; a `RangeError` is thrown at the call otherwise)
+ * @see countBigAsync
+ */
 export const countBigSync = count<bigint>(0n, 1n);
 /**
  * Create an asynchronous sequence of numbers
@@ -93,6 +100,13 @@ export const countAsync = (min = 0, max?: number, inc = 1): AsyncGenerator<numbe
 // BigInt defaults (bound via count(0n, 1n)) actually apply -- a Number
 // default of 0/1 would flow straight through and crash the first time
 // `min += inc` mixed a BigInt with a Number.
+/**
+ * Create an asynchronous sequence of bigints. Like {@link countSync}, the upper bound is inclusive.
+ * @param min bigint at which to start iteration
+ * @param max last bigint of the sequence (inclusive)
+ * @param inc increment (positive; a `RangeError` is thrown at the call otherwise)
+ * @see countBigSync
+ */
 export const countBigAsync = (min?: bigint, max?: bigint, inc?: bigint): AsyncGenerator<bigint> => {
   const sync = countBigSync(min, max, inc);
   return (async function* () {

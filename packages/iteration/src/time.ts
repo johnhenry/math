@@ -43,10 +43,12 @@ export interface Clock {
   yield?(): Promise<void>;
 }
 
+/** Options shared by the time operators: a `clock` (default `systemClock`) and an abort `signal`. */
 export interface TimeOptions extends SignalOptions {
   clock?: Clock;
 }
 
+/** Options for `throttleAsync`. */
 export interface ThrottleOptions extends TimeOptions {
   /** Emit the value that opens a window immediately. Default `true`. */
   leading?: boolean;
