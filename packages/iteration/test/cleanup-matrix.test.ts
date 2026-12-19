@@ -370,30 +370,7 @@ const markKnown = (reason: string, labels: string[], scenarios: Scenario[], kind
 
 const both = (base: string, suffix = ""): string[] => [`${base}Sync${suffix}`, `${base}Async${suffix}`];
 
-// #130: these drive the source by hand without try/finally, so an early exit never closes it. The Async
-// twins also throw a TypeError when given a sync iterable, which fails every sync-source row too.
-markKnown(
-  "#130: islice never closes its source on early exit",
-  [...both("islice", " (stop)"), ...both("islice", " (start, stop, step)")],
-  ["return", "break"],
-);
-markKnown("#130: dropWhile never closes its source on early exit or when the predicate throws", both("dropWhile"), [
-  "return",
-  "break",
-  "callback throws",
-]);
-markKnown("#130: groupBy never closes its source on early exit or when the key function throws", both("groupBy"), [
-  "return",
-  "break",
-  "callback throws",
-]);
 markKnown("#130: first never closes its source after reading the first item", both("first"), ["short-circuit"]);
-markKnown("#130: nth never closes its source after reading the nth item", both("nth"), ["short-circuit"]);
-markKnown(
-  "#130: nthAsync with a signal never closes its source (built on islice)",
-  ["nthAsync (with signal)"],
-  ["short-circuit"],
-);
 
 // Found while writing this matrix; no issue filed yet. Each closes a source whose next() threw, which the
 // rest of the package deliberately does not do (a source that threw is already finished).

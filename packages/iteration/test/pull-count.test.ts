@@ -58,31 +58,26 @@ const cases: Array<[mode: "sync" | "async", Case]> = [
     label: "(src, 3)",
     read: "all",
     pulled: 3,
-    known: "#130: pulls one item past stop",
   }),
   ...twins("islice", (f, s) => f(s, 0), {
     label: "(src, 0)",
     read: "all",
     pulled: 0,
-    known: "#130: pulls one item although stop is 0",
   }),
   ...twins("islice", (f, s) => f(s, 2, 4), {
     label: "(src, 2, 4)",
     read: "all",
     pulled: 4,
-    known: "#130: pulls one item past stop",
   }),
   ...twins("islice", (f, s) => f(s, 0, 10, 3), {
     label: "(src, 0, 10, 3)",
     read: "all",
     pulled: 10,
-    known: "#130: pulls one item past stop",
   }),
   ...twins("islice", (f, s) => f(s, 1, 5, 2), {
     label: "(src, 1, 5, 2)",
     read: "all",
     pulled: 5,
-    known: "#130: pulls one item past stop",
   }),
   // --- itertools ---
   ...twins("takeWhile", (f, s) => f((x: number) => x < 3, s), { read: "all", pulled: 4 }),

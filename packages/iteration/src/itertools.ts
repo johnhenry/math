@@ -58,14 +58,11 @@ export async function* takeWhileAsync<T>(
  * @name dropWhileSync
  */
 export function* dropWhileSync<T>(predicate: (item: T) => boolean, iterable: Iterable<T>): Generator<T> {
-  const it = iterable[Symbol.iterator]();
-  let r = it.next();
-  while (!r.done && predicate(r.value)) {
-    r = it.next();
-  }
-  while (!r.done) {
-    yield r.value;
-    r = it.next();
+  let dropping = true;
+  for (const item of iterable) {
+    if (dropping && predicate(item)) continue;
+    dropping = false;
+    yield item;
   }
 }
 
@@ -76,16 +73,13 @@ export function* dropWhileSync<T>(predicate: (item: T) => boolean, iterable: Ite
  */
 export async function* dropWhileAsync<T>(
   predicate: (item: T) => boolean,
-  iterable: AsyncIterable<T>,
+  iterable: AsyncIterable<T> | Iterable<T>,
 ): AsyncGenerator<T> {
-  const it = iterable[Symbol.asyncIterator]();
-  let r = await it.next();
-  while (!r.done && predicate(r.value)) {
-    r = await it.next();
-  }
-  while (!r.done) {
-    yield r.value;
-    r = await it.next();
+  let dropping = true;
+  for await (const item of iterable) {
+    if (dropping && predicate(item)) continue;
+    dropping = false;
+    yield item;
   }
 }
 
@@ -178,22 +172,21 @@ export function* groupBySync<T, K = T>(
   iterable: Iterable<T>,
   keyFn: (item: T) => K = (x) => x as unknown as K,
 ): Generator<[K, T[]]> {
-  const it = iterable[Symbol.iterator]();
-  let r = it.next();
-  if (r.done) return;
-  let currentKey = keyFn(r.value);
-  let bucket = [r.value];
-  for (r = it.next(); !r.done; r = it.next()) {
-    const key = keyFn(r.value);
-    if (Object.is(key, currentKey)) {
-      bucket.push(r.value);
+  let started = false;
+  let currentKey: K | undefined;
+  let bucket: T[] = [];
+  for (const item of iterable) {
+    const key = keyFn(item);
+    if (started && Object.is(key, currentKey)) {
+      bucket.push(item);
     } else {
-      yield [currentKey, bucket];
+      if (started) yield [currentKey as K, bucket];
+      started = true;
       currentKey = key;
-      bucket = [r.value];
+      bucket = [item];
     }
   }
-  yield [currentKey, bucket];
+  if (started) yield [currentKey as K, bucket];
 }
 
 /**
@@ -202,25 +195,24 @@ export function* groupBySync<T, K = T>(
  * @name groupByAsync
  */
 export async function* groupByAsync<T, K = T>(
-  iterable: AsyncIterable<T>,
+  iterable: AsyncIterable<T> | Iterable<T>,
   keyFn: (item: T) => K = (x) => x as unknown as K,
 ): AsyncGenerator<[K, T[]]> {
-  const it = iterable[Symbol.asyncIterator]();
-  let r = await it.next();
-  if (r.done) return;
-  let currentKey = keyFn(r.value);
-  let bucket = [r.value];
-  for (r = await it.next(); !r.done; r = await it.next()) {
-    const key = keyFn(r.value);
-    if (Object.is(key, currentKey)) {
-      bucket.push(r.value);
+  let started = false;
+  let currentKey: K | undefined;
+  let bucket: T[] = [];
+  for await (const item of iterable) {
+    const key = keyFn(item);
+    if (started && Object.is(key, currentKey)) {
+      bucket.push(item);
     } else {
-      yield [currentKey, bucket];
+      if (started) yield [currentKey as K, bucket];
+      started = true;
       currentKey = key;
-      bucket = [r.value];
+      bucket = [item];
     }
   }
-  yield [currentKey, bucket];
+  if (started) yield [currentKey as K, bucket];
 }
 
 /**
@@ -499,10 +491,12 @@ export function* isliceSync<T>(iterable: Iterable<T>, ...args: Array<number | nu
   else if (args.length >= 3) [start, stop, step] = args as [number, number, number];
   if (stop == null) stop = Infinity;
   if (step < 1) throw new RangeError("islice step must be >= 1");
-  const it = iterable[Symbol.iterator]();
+  if (stop <= 0) return;
   let i = 0;
-  for (let r = it.next(); !r.done && i < stop; r = it.next(), i++) {
-    if (i >= start && (i - start) % step === 0) yield r.value;
+  for (const item of iterable) {
+    if (i >= start && (i - start) % step === 0) yield item;
+    // Test the bound before pulling again; leaving the loop closes the source.
+    if (++i >= stop) return;
   }
 }
 
@@ -512,7 +506,7 @@ export function* isliceSync<T>(iterable: Iterable<T>, ...args: Array<number | nu
  * @name isliceAsync
  */
 export async function* isliceAsync<T>(
-  iterable: AsyncIterable<T>,
+  iterable: AsyncIterable<T> | Iterable<T>,
   ...args: Array<number | null | undefined>
 ): AsyncGenerator<T> {
   let start = 0,
@@ -523,9 +517,11 @@ export async function* isliceAsync<T>(
   else if (args.length >= 3) [start, stop, step] = args as [number, number, number];
   if (stop == null) stop = Infinity;
   if (step < 1) throw new RangeError("islice step must be >= 1");
-  const it = iterable[Symbol.asyncIterator]();
+  if (stop <= 0) return;
   let i = 0;
-  for (let r = await it.next(); !r.done && i < stop; r = await it.next(), i++) {
-    if (i >= start && (i - start) % step === 0) yield r.value;
+  for await (const item of iterable) {
+    if (i >= start && (i - start) % step === 0) yield item;
+    // Test the bound before pulling again; leaving the loop closes the source.
+    if (++i >= stop) return;
   }
 }
