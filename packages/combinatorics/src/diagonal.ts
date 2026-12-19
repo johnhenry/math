@@ -1,3 +1,5 @@
+import { assertIterable, closeAll } from "./internal.ts";
+
 /**
  * One input of the diagonal product: an iterator plus a sliding window of the
  * values still reachable. Several positions that received the same iterator
@@ -51,15 +53,11 @@ class Source {
     }
   }
 
-  /** `return()` the iterator unless it already finished or threw. Errors from `return()` are swallowed. */
-  close(): void {
-    if (this.done) return;
+  /** Mark finished and report whether the iterator still needs a `return()` (not if it finished or threw). */
+  claimClose(): boolean {
+    if (this.done) return false;
     this.done = true;
-    try {
-      this.it.return?.();
-    } catch {
-      // cleanup must not mask the original outcome
-    }
+    return true;
   }
 }
 
@@ -79,39 +77,48 @@ class Source {
  *   terminates even beside infinite inputs, but only after emptiness is confirmed:
  *   the first element of each distinct input is pulled, left to right, stopping at
  *   the first empty one.
- * - **Identity sharing.** Inputs are keyed by their iterator object
- *   (`input[Symbol.iterator]()`). The same generator or iterator in several
- *   positions shares one cache, so `diagonalProduct(g, g)` is the product of the
- *   sequence `g` yields with itself. Arrays and other re-iterables give an
- *   independent iterator per position.
+ * - **Identity sharing.** Inputs are keyed by the input OBJECT, exactly as in
+ *   {@link product}: the same object in several positions (an array, a set, a
+ *   generator or any iterator) is opened once and shares one cache, so
+ *   `diagonalProduct(g, g)` is the product of the sequence `g` yields with itself.
+ *   Distinct objects are distinct inputs, except that ones which hand back the very
+ *   same iterator share it as well, so it is never closed twice.
  * - **Cache.** Only values that can still be reached are kept (a sliding window per
  *   input). With `n` infinite inputs, after `N` tuples each holds about
  *   `(n! * N)^(1/n)` values (`sqrt(2N)` for `n = 2`). A finite sibling keeps the
  *   cache of an infinite input tiny (about the size of that sibling).
  * - **Cleanup.** On early exit (`return()`, `break`) or error, every source still
- *   open is closed exactly once. A source whose own `next()` threw, and one that
- *   finished, is not closed. If a later `[Symbol.iterator]()` call throws, the
- *   ones already opened are closed.
+ *   open is closed exactly once, leftmost first. A source whose own `next()` threw,
+ *   and one that finished, is not closed. If a later `[Symbol.iterator]()` call
+ *   throws, the ones already opened are closed. If a `return()` throws: an error
+ *   already in flight wins and the `return()` error is swallowed; on a plain early
+ *   exit the first `return()` error is rethrown after every source is closed.
  * - A non-iterable input throws a `TypeError` from the first `next()` (like
  *   {@link product}, nothing runs at call time).
  * - Iterative; recursion depth never depends on the data.
  */
 export function* diagonalProduct<T extends unknown[]>(...inputs: { [K in keyof T]: Iterable<T[K]> }): Generator<T> {
+  const byInput = new Map<unknown, Source>();
   const byIterator = new Map<Iterator<unknown>, Source>();
   const unique: Source[] = [];
   const dims: Source[] = [];
+  let failing = false;
   try {
     for (const input of inputs as ReadonlyArray<Iterable<unknown>>) {
       // inside the try: if a later [Symbol.iterator]() throws, the earlier ones are closed
-      if (input == null || typeof input[Symbol.iterator] !== "function") {
-        throw new TypeError("diagonalProduct: every input must be iterable");
-      }
-      const it = input[Symbol.iterator]();
-      let source = byIterator.get(it);
+      assertIterable(input, "diagonalProduct input");
+      // Sharing is keyed by the input OBJECT. As a safety net, distinct objects that hand
+      // back the very same iterator share one source too, so it is never closed twice.
+      let source = byInput.get(input);
       if (source === undefined) {
-        source = new Source(it);
-        byIterator.set(it, source);
-        unique.push(source);
+        const it = input[Symbol.iterator]();
+        source = byIterator.get(it);
+        if (source === undefined) {
+          source = new Source(it);
+          byIterator.set(it, source);
+          unique.push(source);
+        }
+        byInput.set(input, source);
       }
       dims.push(source);
     }
@@ -178,7 +185,13 @@ export function* diagonalProduct<T extends unknown[]>(...inputs: { [K in keyof T
         if (dims.every((d) => d.done)) return;
       }
     }
+  } catch (error) {
+    failing = true;
+    throw error;
   } finally {
-    for (const u of unique) u.close();
+    closeAll(
+      unique.filter((u) => u.claimClose()).map((u) => u.it),
+      failing,
+    );
   }
 }

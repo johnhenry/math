@@ -48,3 +48,28 @@ export function bufferByIdentity<T>(inputs: ReadonlyArray<Iterable<T>>): T[][] {
   }
   return pools;
 }
+
+/**
+ * Close every iterator in `iterators` exactly once (duplicates by identity are
+ * closed once), in the given order, then apply the package's cleanup-error policy:
+ *
+ * - If an error is already in flight (`failing`), it wins: any error thrown by a
+ *   `return()` is swallowed.
+ * - On a plain early exit there is no error in flight: every iterator is still
+ *   closed, then the FIRST `return()` error is rethrown (later ones are dropped).
+ */
+export function closeAll(iterators: Iterable<Iterator<unknown>>, failing: boolean): void {
+  let first: unknown;
+  let caught = false;
+  for (const it of new Set(iterators)) {
+    try {
+      it.return?.();
+    } catch (error) {
+      if (!caught) {
+        caught = true;
+        first = error;
+      }
+    }
+  }
+  if (caught && !failing) throw first;
+}
