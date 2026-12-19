@@ -591,3 +591,121 @@ describe("fromTransducer", () => {
     await assert.rejects(collect(async(closableAsync(), { signal: controller.signal })));
   });
 });
+
+describe("a stage that stopped stays stopped when an upstream .complete flush runs (every driver, incl. push + complete)", () => {
+  const { partitionBy } = lib.transducers;
+  const first = (b: number[]) => b[0] as number;
+  const input = [1, 1, 5, 5, 2, 2, 9];
+  const runs = partitionBy<number>((x) => x);
+  const buckets = [[1, 1], [5, 5], [2, 2], [9]];
+
+  test("partitionBy then takeWhile: the open run is not re-tested after the stop", async () => {
+    await agree([runs, takeWhile((b: number[]) => first(b) < 3)], input, [[1, 1]], "partitionBy,takeWhile");
+    // the stop comes from the last flushed run
+    await agree(
+      [runs, takeWhile((b: number[]) => first(b) < 9)],
+      input,
+      refTakeWhile(buckets, (b) => first(b) < 9),
+      "flush stop",
+    );
+  });
+
+  test("group then takeWhile", async () => {
+    await agree(
+      [group<number>(2), takeWhile((b: number[]) => first(b) < 3)],
+      [1, 1, 5, 5, 2],
+      [[1, 1]],
+      "group,takeWhile",
+    );
+  });
+
+  test("the predicate is not called again once it failed, even by a flush", () => {
+    let calls = 0;
+    const pipe = transducePush(
+      runs,
+      takeWhile((b: number[]) => {
+        calls++;
+        return first(b) < 3;
+      }),
+    );
+    const out: unknown[] = [];
+    for (const x of input) {
+      out.push(...pipe.step(x));
+      if (pipe.halted) break;
+    }
+    const before = calls;
+    out.push(...pipe.complete());
+    assert.deepEqual(out, [[1, 1]]);
+    assert.equal(calls, before, "complete() did not call the predicate");
+  });
+
+  test("a user step that does not pass the buffer through (mark lost): takeWhile still halts, on the next item", () => {
+    const copying: lib.Transducer<number, number> = (next) => {
+      const step = (buffer: unknown[], item: number) => {
+        const result = next([], item);
+        if (result === lib.HALT) return lib.HALT;
+        return [...buffer, ...(result as unknown[])];
+      };
+      return step as lib.ReducerStep<number>;
+    };
+    const p = (x: number) => x < 3 || x > 10;
+    const s = closable(20);
+    assert.deepEqual([...transduceSync(copying, takeWhile(p))(s)], [1, 2]);
+    assert.equal(s.closed, 1);
+    assert.ok(s.pulled <= 5, `pulled ${s.pulled}`);
+    const infinite = closable();
+    assert.deepEqual([...transduceSync(copying, takeWhile(p))(infinite)], [1, 2]);
+    assert.ok(infinite.pulled <= 5, "halts on an infinite source");
+    const pipe = transducePush(copying, takeWhile(p));
+    const out: number[] = [];
+    for (let x = 1; x <= 20; x++) out.push(...(pipe.step(x) as number[]));
+    out.push(...(pipe.complete() as number[]));
+    assert.deepEqual(out, [1, 2]);
+  });
+
+  test("the other stateful transducers behave after an upstream flush (reference comparison)", async () => {
+    const ups = [runs, group<number>(2)];
+    for (const up of ups) {
+      const flat = [...transduceSync(up)(input)] as number[][];
+      await agree(
+        [up, dropWhile((b: number[]) => first(b) < 3)],
+        input,
+        refDropWhile(flat, (b) => first(b) < 3),
+        "dropWhile",
+      );
+      await agree([up, window<number[]>(2)], input, refWindow(flat, 2, 1), "window");
+      await agree(
+        [up, enumerate<number[]>()],
+        input,
+        flat.map((b, i) => [i, b]),
+        "enumerate",
+      );
+      await agree([up, cat], input, flat.flat(), "cat");
+      await agree(
+        [up, flatMap((b: number[]) => [b.length, ...b])],
+        input,
+        flat.flatMap((b) => [b.length, ...b]),
+        "flatMap",
+      );
+      await agree(
+        [up, scan((n: number, b: number[]) => n + b.length, 0)],
+        input,
+        refScan(flat, (n: number, b: number[]) => n + b.length, 0),
+        "scan",
+      );
+      await agree(
+        [up, distinct((b: number[]) => first(b))],
+        input,
+        flat.filter((b, i) => flat.findIndex((c) => first(c) === first(b)) === i),
+        "distinct",
+      );
+      await agree([up, take<number[]>(1)], input, flat.slice(0, 1), "take(1)");
+      await agree(
+        [up, takeWhile<number[]>(() => true), take<number[]>(2)],
+        input,
+        flat.slice(0, 2),
+        "takeWhile(true),take(2)",
+      );
+    }
+  });
+});
