@@ -19,7 +19,18 @@
  * Python's itertools module and the documented design divergences.
  */
 
+import { closeAll, closeAllSync, type Entry, entryOf, pull } from "./internal.ts";
 import { concatAsync, concatSync, zipAsync, zipSync } from "./iterator-tools.ts";
+import { fromTransducer } from "./transduce.ts";
+import * as transducers from "./transducers.ts";
+
+/** Throw a RangeError unless `value` is an integer >= `min` (so not NaN, Infinity, a string or a bigint). */
+const checkSize = (name: string, value: unknown, min: number): void => {
+  if (typeof value === "number" && Number.isInteger(value) && value >= min) return;
+  throw new RangeError(
+    `${name}: expected an integer >= ${min}, got ${typeof value === "bigint" ? `${value}n` : String(value)}`,
+  );
+};
 
 /**
  * Yield items while predicate holds; stop (without consuming further) at
@@ -108,12 +119,7 @@ export async function* compressAsync<T>(
   }
 }
 
-/**
- * Yield overlapping windows of `n` consecutive items.
- * @kind function
- * @name windowedSync
- */
-export function* windowedSync<T>(iterable: Iterable<T>, n: number): Generator<T[]> {
+function* windowedGen<T>(iterable: Iterable<T>, n: number): Generator<T[]> {
   const buf: T[] = [];
   for (const item of iterable) {
     buf.push(item);
@@ -122,18 +128,35 @@ export function* windowedSync<T>(iterable: Iterable<T>, n: number): Generator<T[
   }
 }
 
-/**
- * Asynchronous dual of windowedSync.
- * @kind function
- * @name windowedAsync
- */
-export async function* windowedAsync<T>(iterable: AsyncIterable<T> | Iterable<T>, n: number): AsyncGenerator<T[]> {
+async function* windowedAsyncGen<T>(iterable: AsyncIterable<T> | Iterable<T>, n: number): AsyncGenerator<T[]> {
   const buf: T[] = [];
   for await (const item of iterable) {
     buf.push(item);
     if (buf.length > n) buf.shift();
     if (buf.length === n) yield buf.slice();
   }
+}
+
+/**
+ * Yield overlapping windows of `n` consecutive items, each a fresh array; input shorter than `n`
+ * yields nothing. `n` must be an integer `>= 1`: a `RangeError` is thrown at the call otherwise
+ * (before this, `n = 0` yielded forever and `-1`, `1.5` or `NaN` silently yielded nothing).
+ * @kind function
+ * @name windowedSync
+ */
+export function windowedSync<T>(iterable: Iterable<T>, n: number): Generator<T[]> {
+  checkSize("windowed", n, 1);
+  return windowedGen(iterable, n);
+}
+
+/**
+ * Asynchronous dual of windowedSync.
+ * @kind function
+ * @name windowedAsync
+ */
+export function windowedAsync<T>(iterable: AsyncIterable<T> | Iterable<T>, n: number): AsyncGenerator<T[]> {
+  checkSize("windowed", n, 1);
+  return windowedAsyncGen(iterable, n);
 }
 
 /**
@@ -495,4 +518,501 @@ export async function* isliceAsync<T>(
     // Test the bound before pulling again; leaving the loop closes the source.
     if (++i >= stop) return;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Flat forms of the stateful transducers. Each is derived from the transducer with
+// `fromTransducer`, so the driver (transduceSync / transduceAsync) owns closing and pull counts:
+// the source is closed on early exit and when a callback throws, and never when its own next()
+// threw. The Async twins accept sync or async iterables.
+//
+// There is deliberately no `mapSync`, `filterSync` or `flatMapSync`: native `Iterator.prototype.map`,
+// `.filter` and `.flatMap` already do that, with correct closing. The async helpers are not shipped
+// yet, so `mapAsync`, `filterAsync` and `flatMapAsync` are here. There is no `distinctSync`: that is
+// `uniqueSync`/`uniqueAsync` (global dedupe by key), and `dedupe` is the consecutive-only transducer.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Split an iterable into arrays of `size` items; the last one may be shorter. Python's
+ * `itertools.batched`, more-itertools' `chunked`, and the `group` transducer. `size` must be an
+ * integer `>= 1`: a `RangeError` is thrown at the call otherwise.
+ * @kind function
+ * @name chunkedSync
+ * @param size items per chunk
+ * @param iterable source
+ * @see chunkedAsync
+ */
+export function chunkedSync<T>(size: number, iterable: Iterable<T>): Generator<T[]> {
+  checkSize("chunked", size, 1);
+  return fromTransducer(transducers.group<T>(size)).sync(iterable);
+}
+
+/**
+ * Asynchronous dual of chunkedSync.
+ * @kind function
+ * @name chunkedAsync
+ */
+export function chunkedAsync<T>(size: number, iterable: AsyncIterable<T> | Iterable<T>): AsyncGenerator<T[]> {
+  checkSize("chunked", size, 1);
+  return fromTransducer(transducers.group<T>(size)).async(iterable);
+}
+
+/**
+ * Yield the running accumulation after each item: `fn(init, a)`, `fn(that, b)`, ... The seed itself is
+ * not emitted. Python's `itertools.accumulate(iterable, fn, initial=init)` without the leading seed,
+ * and the `scan` transducer.
+ * @kind function
+ * @name scanSync
+ * @param fn combines the running value and an item into the next running value
+ * @param init the running value before the first item
+ * @param iterable source
+ */
+export function scanSync<T, A>(fn: (accumulated: A, item: T) => A, init: A, iterable: Iterable<T>): Generator<A> {
+  return fromTransducer(transducers.scan<T, A>(fn, init)).sync(iterable);
+}
+
+/**
+ * Asynchronous dual of scanSync.
+ * @kind function
+ * @name scanAsync
+ */
+export function scanAsync<T, A>(
+  fn: (accumulated: A, item: T) => A,
+  init: A,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): AsyncGenerator<A> {
+  return fromTransducer(transducers.scan<T, A>(fn, init)).async(iterable);
+}
+
+/**
+ * Put `separator` between items: nothing before the first and nothing after the last. The
+ * `interpose` transducer, more-itertools' `intersperse`.
+ * @kind function
+ * @name intersperseSync
+ * @param separator value inserted between items
+ * @param iterable source
+ */
+export function intersperseSync<T, S>(separator: S, iterable: Iterable<T>): Generator<T | S> {
+  return fromTransducer(transducers.interpose<T, S>(separator)).sync(iterable);
+}
+
+/**
+ * Asynchronous dual of intersperseSync.
+ * @kind function
+ * @name intersperseAsync
+ */
+export function intersperseAsync<T, S>(separator: S, iterable: AsyncIterable<T> | Iterable<T>): AsyncGenerator<T | S> {
+  return fromTransducer(transducers.interpose<T, S>(separator)).async(iterable);
+}
+
+/**
+ * Call `fn(item)` for its side effect and pass each item through unchanged. The `tap` transducer.
+ * @kind function
+ * @name tapSync
+ * @param fn called with each item
+ * @param iterable source
+ */
+export function tapSync<T>(fn: (item: T) => unknown, iterable: Iterable<T>): Generator<T> {
+  return fromTransducer(transducers.tap<T>(fn)).sync(iterable);
+}
+
+/**
+ * Asynchronous dual of tapSync. `fn` is synchronous: its result is not awaited.
+ * @kind function
+ * @name tapAsync
+ */
+export function tapAsync<T>(fn: (item: T) => unknown, iterable: AsyncIterable<T> | Iterable<T>): AsyncGenerator<T> {
+  return fromTransducer(transducers.tap<T>(fn)).async(iterable);
+}
+
+/**
+ * Drop the items for which `predicate` holds and yield the rest: the complement of
+ * `Iterator.prototype.filter`, and Python's `itertools.filterfalse`.
+ * @kind function
+ * @name rejectSync
+ * @param predicate items for which it is truthy are dropped
+ * @param iterable source
+ */
+export function rejectSync<T>(predicate: (item: T) => unknown, iterable: Iterable<T>): Generator<T> {
+  return fromTransducer(transducers.reject<T>(predicate as (item: T) => boolean)).sync(iterable);
+}
+
+/**
+ * Asynchronous dual of rejectSync. `predicate` is synchronous: a returned promise counts as truthy.
+ * @kind function
+ * @name rejectAsync
+ */
+export function rejectAsync<T>(
+  predicate: (item: T) => unknown,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): AsyncGenerator<T> {
+  return fromTransducer(transducers.reject<T>(predicate as (item: T) => boolean)).async(iterable);
+}
+
+/**
+ * Async `map`, shaped like the native `Iterator.prototype.map`: `fn(item, index)`. A promise returned
+ * by `fn` is awaited. There is no `mapSync`: use the native helper.
+ * @kind function
+ * @name mapAsync
+ * @param fn maps an item (and its index) to a value, or a promise of one
+ * @param iterable source
+ */
+export function mapAsync<T, U>(
+  fn: (item: T, index: number) => U,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): AsyncGenerator<Awaited<U>> {
+  if (typeof fn !== "function") throw new TypeError("mapAsync: expected a function as the first argument");
+  let index = 0;
+  return fromTransducer(transducers.map<T, U>((item) => fn(item, index++))).async(iterable) as AsyncGenerator<
+    Awaited<U>
+  >;
+}
+
+/**
+ * Async `filter`, shaped like the native `Iterator.prototype.filter`: `predicate(item, index)`. The
+ * predicate is synchronous. There is no `filterSync`: use the native helper.
+ * @kind function
+ * @name filterAsync
+ * @param predicate decides whether an item is yielded
+ * @param iterable source
+ */
+export function filterAsync<T, S extends T>(
+  predicate: (item: T, index: number) => item is S,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): AsyncGenerator<S>;
+export function filterAsync<T>(
+  predicate: (item: T, index: number) => unknown,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): AsyncGenerator<T>;
+export function filterAsync<T>(
+  predicate: (item: T, index: number) => unknown,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): AsyncGenerator<T> {
+  if (typeof predicate !== "function") throw new TypeError("filterAsync: expected a function as the first argument");
+  let index = 0;
+  return fromTransducer(transducers.filter<T>((item) => Boolean(predicate(item, index++)))).async(iterable);
+}
+
+/**
+ * Async `flatMap`, shaped like the native `Iterator.prototype.flatMap`: `fn(item, index)` returns a
+ * synchronous iterable whose items are yielded in turn (a `take`-style early exit stops reading it and
+ * closes it). It must be an iterable, not an async iterable; anything else is a `TypeError`. There is
+ * no `flatMapSync`: use the native helper.
+ * @kind function
+ * @name flatMapAsync
+ * @param fn maps an item (and its index) to an iterable of values
+ * @param iterable source
+ */
+export function flatMapAsync<T, U>(
+  fn: (item: T, index: number) => Iterable<U>,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): AsyncGenerator<U> {
+  if (typeof fn !== "function") throw new TypeError("flatMapAsync: expected a function as the first argument");
+  let index = 0;
+  return fromTransducer(transducers.flatMap<T, U>((item) => fn(item, index++))).async(iterable);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scheduling over several inputs. Hand-written (a transducer has one input and cannot pull), with
+// try/finally so the inputs that are still open are closed exactly once on early exit or an error,
+// and an input whose own next() threw is never closed. The same iterator passed twice is pulled
+// twice per round and closed once.
+// ---------------------------------------------------------------------------------------------
+
+interface SyncEntry<T> {
+  it: Iterator<T>;
+  done: boolean;
+}
+
+/** Open each input once; an input appearing twice (the same iterator) shares one entry. */
+const openSync = <T>(iterables: Array<Iterable<T>>, entries: Array<SyncEntry<T>>): Array<SyncEntry<T>> => {
+  const byIterator = new Map<Iterator<T>, SyncEntry<T>>();
+  return iterables.map((iterable) => {
+    const it = iterable[Symbol.iterator]();
+    let entry = byIterator.get(it);
+    if (!entry) {
+      entry = { it, done: false };
+      byIterator.set(it, entry);
+      entries.push(entry);
+    }
+    return entry;
+  });
+};
+
+const openAsync = <T>(iterables: Array<AsyncIterable<T> | Iterable<T>>, entries: Array<Entry<T>>): Array<Entry<T>> => {
+  const byIterator = new Map<unknown, Entry<T>>();
+  return iterables.map((iterable) => {
+    const entry = entryOf(iterable);
+    const known = byIterator.get(entry.it);
+    if (known) return known;
+    byIterator.set(entry.it, entry);
+    entries.push(entry);
+    return entry;
+  });
+};
+
+const nextSync = <T>(entry: SyncEntry<T>): IteratorResult<T> => {
+  try {
+    const result = entry.it.next();
+    if (result.done) entry.done = true;
+    return result;
+  } catch (error) {
+    entry.done = true; // it threw: it is finished, never close it
+    throw error;
+  }
+};
+
+/**
+ * Take one item from each input in turn, skipping inputs that have ended, until all have: round
+ * robin scheduling (the `roundrobin` recipe in Python's itertools docs). `roundRobinSync([1, 2, 3], [4],
+ * [5, 6])` yields `1, 4, 5, 2, 6, 3`. With no inputs it is empty.
+ *
+ * Not `zipSync` (which stops at the shortest and yields tuples) and not `interleaveSync` (which stops
+ * at the shortest), and unlike `mergeAsync` the order is fixed by the inputs' positions, not by
+ * which one is ready first. Each next() pulls exactly one item from one input. When the consumer
+ * stops early or an input throws, the inputs still open are closed once; an input that threw is not.
+ * Passing the same iterator twice pulls it twice per round and closes it once.
+ * @kind function
+ * @name roundRobinSync
+ * @param iterables the inputs
+ * @see interleaveSync
+ */
+export function* roundRobinSync<T>(...iterables: Array<Iterable<T>>): Generator<T> {
+  const entries: Array<SyncEntry<T>> = [];
+  try {
+    const live = openSync(iterables, entries);
+    while (live.length > 0) {
+      for (let i = 0; i < live.length; ) {
+        const entry = live[i]!;
+        const result = entry.done ? ({ done: true } as IteratorResult<T>) : nextSync(entry);
+        if (result.done) {
+          live.splice(i, 1);
+          continue;
+        }
+        yield result.value;
+        i++;
+      }
+    }
+  } finally {
+    closeAllSync(entries);
+  }
+}
+
+/**
+ * Asynchronous dual of roundRobinSync; the inputs may be sync or async. Inputs are pulled one at a
+ * time, in turn, awaiting each before the next: at most one next() is outstanding, so a slow input
+ * holds up the others (fair and bounded, unlike `mergeAsync`, which takes whichever is ready first).
+ * @kind function
+ * @name roundRobinAsync
+ */
+export async function* roundRobinAsync<T>(...iterables: Array<AsyncIterable<T> | Iterable<T>>): AsyncGenerator<T> {
+  const entries: Array<Entry<T>> = [];
+  try {
+    const live = openAsync(iterables, entries);
+    while (live.length > 0) {
+      for (let i = 0; i < live.length; ) {
+        const entry = live[i]!;
+        const result = entry.done ? ({ done: true } as IteratorResult<T>) : await pull(entry);
+        if (result.done) {
+          live.splice(i, 1);
+          continue;
+        }
+        yield result.value;
+        i++;
+      }
+    }
+  } finally {
+    await closeAll(entries);
+  }
+}
+
+/**
+ * Alternate between the inputs, one item from each in turn, and stop as soon as the shortest ends
+ * (the others are closed): more-itertools' `interleave`. `interleaveSync([1, 2, 3], [4, 5])` yields
+ * `1, 4, 2, 5`. With no inputs it is empty.
+ *
+ * A round is read completely before any of it is yielded, so an item read from an earlier input in
+ * the round in which a later input ends is dropped (the `3` above is read and discarded). Use
+ * `roundRobinSync` to keep everything. Inputs that are still open when it stops are closed once; an
+ * input that threw is not.
+ * @kind function
+ * @name interleaveSync
+ * @param iterables the inputs
+ * @see roundRobinSync
+ */
+export function* interleaveSync<T>(...iterables: Array<Iterable<T>>): Generator<T> {
+  const entries: Array<SyncEntry<T>> = [];
+  try {
+    const order = openSync(iterables, entries);
+    while (order.length > 0) {
+      const round: T[] = [];
+      for (const entry of order) {
+        const result = nextSync(entry);
+        if (result.done) return;
+        round.push(result.value);
+      }
+      yield* round;
+    }
+  } finally {
+    closeAllSync(entries);
+  }
+}
+
+/**
+ * Asynchronous dual of interleaveSync; the inputs may be sync or async and are pulled one at a time,
+ * in turn (see roundRobinAsync).
+ * @kind function
+ * @name interleaveAsync
+ */
+export async function* interleaveAsync<T>(...iterables: Array<AsyncIterable<T> | Iterable<T>>): AsyncGenerator<T> {
+  const entries: Array<Entry<T>> = [];
+  try {
+    const order = openAsync(iterables, entries);
+    while (order.length > 0) {
+      const round: T[] = [];
+      for (const entry of order) {
+        const result = await pull(entry);
+        if (result.done) return;
+        round.push(result.value);
+      }
+      yield* round;
+    }
+  } finally {
+    await closeAll(entries);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// partition: an eager consumer
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Split an iterable in two: `[passing, failing]`, each in source order. **Eager**: it reads the whole
+ * source and buffers every item, so it never ends on an infinite source and holds the whole input in
+ * memory. (The `partitionBy` transducer is unrelated: it groups consecutive runs by key.)
+ * @kind function
+ * @name partitionSync
+ * @param predicate items for which it is truthy go in the first array
+ * @param iterable source
+ */
+export function partitionSync<T, S extends T>(
+  predicate: (item: T) => item is S,
+  iterable: Iterable<T>,
+): [S[], Array<Exclude<T, S>>];
+export function partitionSync<T>(predicate: (item: T) => unknown, iterable: Iterable<T>): [T[], T[]];
+export function partitionSync<T>(predicate: (item: T) => unknown, iterable: Iterable<T>): [T[], T[]] {
+  const passing: T[] = [];
+  const failing: T[] = [];
+  for (const item of iterable) (predicate(item) ? passing : failing).push(item);
+  return [passing, failing];
+}
+
+/**
+ * Asynchronous dual of partitionSync: a promise of `[passing, failing]`. Eager. `predicate` is
+ * synchronous.
+ * @kind function
+ * @name partitionAsync
+ */
+export function partitionAsync<T, S extends T>(
+  predicate: (item: T) => item is S,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): Promise<[S[], Array<Exclude<T, S>>]>;
+export function partitionAsync<T>(
+  predicate: (item: T) => unknown,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): Promise<[T[], T[]]>;
+export async function partitionAsync<T>(
+  predicate: (item: T) => unknown,
+  iterable: AsyncIterable<T> | Iterable<T>,
+): Promise<[T[], T[]]> {
+  const passing: T[] = [];
+  const failing: T[] = [];
+  for await (const item of iterable) (predicate(item) ? passing : failing).push(item);
+  return [passing, failing];
+}
+
+// ---------------------------------------------------------------------------------------------
+// range
+// ---------------------------------------------------------------------------------------------
+
+type RangeNumeric = number | bigint;
+
+function* rangeGen<N extends RangeNumeric>(start: N, stop: N | number, step: N, zero: N, one: N): Generator<N> {
+  const ascending = stop > start;
+  if (!ascending && !(stop < start)) return;
+  if (ascending !== step > zero) return; // the step points away from stop
+  // start + step * count, not repeated addition: no drift accumulates for fractional steps
+  for (let count = zero; ; count = ((count as number) + (one as number)) as N) {
+    const value = ((start as number) + (step as number) * (count as number)) as N;
+    if (ascending ? value >= stop : value <= stop) return;
+    yield value;
+  }
+}
+
+const startRange = <N extends RangeNumeric>(start: N, stop: N | number, step: N | undefined): Generator<N> => {
+  const isBig = typeof start === "bigint";
+  if (!isBig && typeof start !== "number") throw new TypeError("range: start must be a number or a bigint");
+  if (typeof stop !== "number" && typeof stop !== "bigint")
+    throw new TypeError("range: stop must be a number or a bigint");
+  // a bigint start may run to an infinite (number) stop; otherwise both must be the same type
+  if (
+    typeof stop !== typeof start &&
+    !(isBig && (stop === Number.POSITIVE_INFINITY || stop === Number.NEGATIVE_INFINITY))
+  ) {
+    throw new TypeError("range: start and stop must both be numbers or both be bigints");
+  }
+  if (Number.isNaN(start) || Number.isNaN(stop)) throw new RangeError("range: start and stop must not be NaN");
+  if (typeof start === "number" && !Number.isFinite(start)) throw new RangeError("range: start must be finite");
+  const zero = (isBig ? 0n : 0) as N;
+  const one = (isBig ? 1n : 1) as N;
+  let by: N;
+  if (step === undefined) by = (stop < start ? -one : one) as N;
+  else {
+    if (typeof step !== typeof start) throw new TypeError("range: step must be the same type as start");
+    if (Number.isNaN(step) || (typeof step === "number" && !Number.isFinite(step)) || step === zero) {
+      throw new RangeError(`range: step must be a non-zero, finite number, got ${String(step)}`);
+    }
+    by = step;
+  }
+  return rangeGen(start, stop, by, zero, one);
+};
+
+/**
+ * The numbers from `start` up to, **not including**, `stop`, counting by `step`: Python's `range`,
+ * shaped like the Stage 2 `Iterator.range(start, end, step)` proposal. (`countSync` is the
+ * inclusive-bound sibling.)
+ *
+ * - `rangeSync(0, 5)` yields `0, 1, 2, 3, 4`; `rangeSync(0, 1, 0.1)` yields `0, 0.1, 0.2, ...` computed as
+ *   `start + step * k`, so error does not accumulate.
+ * - With no `step` it is `1` when `stop > start` and `-1` when `stop < start`: `rangeSync(0, -2)` yields
+ *   `0, -1`. `rangeSync(5, 0, -2)` yields `5, 3, 1`. A `step` that points away from `stop` yields nothing.
+ * - `stop = Infinity` (or `-Infinity` for a negative step) is an infinite sequence.
+ * - `bigint`: when `start` is a bigint, `stop` and `step` are bigints too (`stop` may also be `Infinity`).
+ * - `start`/`stop` that are `NaN`, an infinite `start`, and a `step` of zero or not finite throw a
+ *   `RangeError` at the call; other type mismatches throw a `TypeError`.
+ * @kind function
+ * @name rangeSync
+ * @param start first value
+ * @param stop value at which to stop (not yielded)
+ * @param step amount to add each time (default `1` or `-1`)
+ * @see countSync
+ */
+export function rangeSync(start: number, stop: number, step?: number): Generator<number>;
+export function rangeSync(start: bigint, stop: bigint | number, step?: bigint): Generator<bigint>;
+export function rangeSync(start: RangeNumeric, stop: RangeNumeric, step?: RangeNumeric): Generator<RangeNumeric> {
+  return startRange(start as bigint, stop as bigint, step as bigint | undefined);
+}
+
+/**
+ * Asynchronous dual of rangeSync.
+ * @kind function
+ * @name rangeAsync
+ */
+export function rangeAsync(start: number, stop: number, step?: number): AsyncGenerator<number>;
+export function rangeAsync(start: bigint, stop: bigint | number, step?: bigint): AsyncGenerator<bigint>;
+export function rangeAsync(start: RangeNumeric, stop: RangeNumeric, step?: RangeNumeric): AsyncGenerator<RangeNumeric> {
+  const sync = startRange(start as bigint, stop as bigint, step as bigint | undefined);
+  return (async function* () {
+    yield* sync;
+  })();
 }

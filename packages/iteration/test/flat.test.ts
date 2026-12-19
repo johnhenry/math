@@ -71,7 +71,10 @@ const refChunked = <T>(size: number, xs: T[]): T[][] => {
 const refScan = <T, A>(fn: (a: A, x: T) => A, init: A, xs: T[]): A[] => {
   const out: A[] = [];
   let acc = init;
-  for (const x of xs) out.push((acc = fn(acc, x)));
+  for (const x of xs) {
+    acc = fn(acc, x);
+    out.push(acc);
+  }
   return out;
 };
 const refIntersperse = <T, S>(sep: S, xs: T[]): Array<T | S> => {
@@ -302,7 +305,7 @@ describe("roundRobin and interleave", () => {
     // round 2: a ended, b was not pulled, so b and c are closed, a is not
     assert.equal(a.pulled, 2);
     assert.equal(a.closed, 0);
-    assert.equal(b.pulled, 2);
+    assert.equal(b.pulled, 1);
     assert.equal(b.closed, 1);
     assert.equal(c.pulled, 1);
     assert.equal(c.closed, 1);

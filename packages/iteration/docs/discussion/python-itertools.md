@@ -37,7 +37,7 @@ rather than because JavaScript needs it anymore.
 
 | Python (`itertools`) | Sync | Async | Notes |
 |---|---|---|---|
-| `count` | `countSync`, `countBigSync` | `countAsync`, `countBigAsync` | requires an explicit `min`/`max`/`step`; not infinite-by-default the way Python's `count()` is unless `max` is omitted |
+| `count` | `countSync`, `countBigSync` | `countAsync`, `countBigAsync` | the upper bound is **inclusive** (`countSync(3)` yields `0, 1, 2, 3`) and `inc` is a positive magnitude (a `RangeError` for `0`, a negative or `NaN`); for a half-open range use `rangeSync` |
 | `chain` | `chainSync` | `chainAsync` | alias of `concatSync`/`concatAsync`; variadic form |
 | `chain.from_iterable` | `flattenSync` | `flattenAsync` | single iterable-of-iterables argument; one level only, not recursive |
 | `zip` (builtin, stops at shortest) | `zipSync([a, b])` | `zipAsync([a, b])` | one iterable of iterables plus `{ mode, padding }`, like the native `Iterator.zip`; `mode: "strict"` is Python's `strict=True`; `zipAsync` pulls from every input in parallel each round, not sequentially |
@@ -45,10 +45,18 @@ rather than because JavaScript needs it anymore.
 | `islice` | `isliceSync` | `isliceAsync` | same overload shape: `(iterable, stop)` or `(iterable, start, stop, step)` |
 | `takewhile` / `dropwhile` | `takeWhileSync` / `dropWhileSync` | `takeWhileAsync` / `dropWhileAsync` | direct ports; predicate-based complements to this library's numeric `take`/`drop` transducers |
 | `compress` | `compressSync` | `compressAsync` | direct port — filters by a parallel boolean iterable rather than a predicate function |
-| `filterfalse` | `reject` (transducer) | — (use `transduceAsync`) | the predicate-based complement of the `filter` transducer |
+| `filterfalse` | `rejectSync` (and the `reject` transducer) | `rejectAsync` | the predicate-based complement of `filter`; callbacks are synchronous |
 | `groupby` | `groupBySync` | `groupByAsync` | **diverges** — see below |
 | `pairwise` (3.10+) | `pairwiseSync` | `pairwiseAsync` | — |
-| `batched` (3.12+) | `group` (transducer) | `group` (via `transduceAsync`) | fixed-size chunking; pre-existing in this library under a different name, and distinct from `groupBySync`/`groupByAsync` below |
+| `batched` (3.12+); more-itertools `chunked` | `chunkedSync(size, iterable)` (and the `group` transducer) | `chunkedAsync` | fixed-size chunks, the last may be short; `RangeError` for a `size` that is not an integer `>= 1`; distinct from `groupBySync`/`groupByAsync` below |
+| `accumulate` | `scanSync(fn, init, iterable)` (and the `scan` transducer) | `scanAsync` | emits each running value, not the seed; Python's `initial=` form without the leading seed |
+| `roundrobin` (recipe) | `roundRobinSync(...iterables)` | `roundRobinAsync` | one item from each live input in turn, skipping the ones that ended; the async form pulls one input at a time, in turn |
+| more-itertools `interleave` | `interleaveSync(...iterables)` | `interleaveAsync` | like `roundRobin` but stops when the shortest ends (`chain.from_iterable(zip(*its))`), closing the others |
+| more-itertools `intersperse` | `intersperseSync(sep, iterable)` (and the `interpose` transducer) | `intersperseAsync` | — |
+| more-itertools `partition` | `partitionSync(pred, iterable)` | `partitionAsync` | eager: returns `[passing, failing]` arrays, buffers the whole source |
+| `range` (builtin) | `rangeSync(start, stop, step)` | `rangeAsync` | half-open, shaped like the Stage 2 `Iterator.range`; `countSync` is the inclusive-bound one |
+| `map` / `filter` (builtins) | native `Iterator.prototype.map/filter/flatMap` | `mapAsync` / `filterAsync` / `flatMapAsync` | no `mapSync`, `filterSync` or `flatMapSync` on purpose: the native helpers cover them and close correctly |
+| more-itertools `unique_everseen` / `distinct` | `uniqueSync` | `uniqueAsync` | there is no `distinctSync`; global dedupe is `unique*`, consecutive-only is the `dedupe` transducer |
 | `product` | — (moved: `Combinatorics.product` in `@johnhenry/math`) | — | sync only; buffers every input before yielding |
 | `permutations` | — (moved: `Combinatorics.permutations`) | — | `r` optional (defaults to full length) |
 | `combinations` | — (moved: `Combinatorics.combinations`) | — | — |
@@ -58,7 +66,6 @@ rather than because JavaScript needs it anymore.
 | `starmap` | `starmapSync` | `starmapAsync` | — |
 | *(recipe: `unique_everseen`)* | `uniqueSync` | `uniqueAsync` | not part of Python's core `itertools` module, but a documented recipe in its docs; global, unbounded-memory dedupe by key |
 | `enumerate` (builtin, not `itertools`) | `enumerateSync` | `enumerateAsync` | included here for parity/completeness even though Python's `enumerate` isn't in `itertools` proper |
-| *(no core equivalent)* | `group` (transducer) | via `transduceAsync` | fixed-size chunking; closest Python has is the 3.12+ `batched` |
 | `some`/`every`/`find`/`forEach`/`reduce` (builtin `Iterator.prototype` methods, not `itertools`) | `someSync`/`everySync`/`findSync`/`forEachSync`/`foldSync` | `someAsync`/`everyAsync`/`findAsync`/`forEachAsync`/`foldAsync` | mirrors native ES2025 `Iterator.prototype` terminal methods, extended to async; `fold` is named to avoid colliding with this library's own `reduceSync`/`reduceAsync` (see below) |
 | `min`/`max`/`next` (builtins, not `itertools`) | `minSync`/`maxSync`/`firstSync` | `minAsync`/`maxAsync`/`firstAsync` | `min`/`max` take an optional `key` function, matching Python's builtin argument order; see below for the empty-input divergence |
 | *(no core equivalent — a list/collection idiom)* | `lastSync`/`nthSync` | `lastAsync`/`nthAsync` | — |
@@ -66,7 +73,7 @@ rather than because JavaScript needs it anymore.
 | *(recipe: `unique_justseen`)* | `dedupe` (transducer) | via `transduceAsync` | consecutive-only dedupe; the transducer-pipeline counterpart to `uniqueSync`/`uniqueAsync`'s global dedupe |
 | *(no core equivalent — Clojure-inspired)* | `interpose` (transducer) | via `transduceAsync` | insert a separator between items |
 | *(no core equivalent — the transducer-pipeline counterpart of `groupby`)* | `partitionBy` (transducer) | via `transduceAsync` | groups consecutive runs by key, like `groupBySync`, but as a composable pipeline stage rather than a standalone generator; distinct from the fixed-size `group` |
-| *(no core equivalent — RxJS-inspired)* | `tap` (transducer) | via `transduceAsync` | side-effect-only pass-through, for debugging a pipeline |
+| *(no core equivalent — RxJS-inspired)* | `tapSync` (and the `tap` transducer) | `tapAsync` | side-effect-only pass-through, for debugging a pipeline |
 
 ## Design divergences
 
