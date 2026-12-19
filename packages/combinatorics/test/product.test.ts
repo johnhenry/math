@@ -67,14 +67,15 @@ test("product: distinct one-shot iterators are still independent", () => {
   );
 });
 
-test("product: inputs are exhausted before the first yield (buffered)", () => {
+test("product: later inputs are buffered before the first yield; the first input is lazy", () => {
   const a = oneShot([1, 2]);
   const b = oneShot([3, 4]);
   const g = product(a.iterable, b.iterable);
   assert.equal(a.pulled(), 0, "nothing runs until the first next()");
+  assert.equal(b.pulled(), 0);
   g.next();
-  assert.equal(a.pulled(), 2);
-  assert.equal(b.pulled(), 2);
+  assert.equal(a.pulled(), 1, "the first input is pulled one element at a time");
+  assert.equal(b.pulled(), 2, "later inputs are drained");
 });
 
 test("product: a throwing input propagates and nothing is yielded", () => {

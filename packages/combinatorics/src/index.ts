@@ -13,6 +13,7 @@ export {
   powerSetCount,
   productCount,
 } from "./count.ts";
+export { dependentProduct } from "./dependent.ts";
 export { diagonalProduct } from "./diagonal.ts";
 export {
   distinctCombinations,

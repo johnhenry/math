@@ -64,7 +64,9 @@ class Source {
 /**
  * Fair Cartesian product: enumerates tuples by increasing index sum
  * ("shells": `[0,0]`, then `[0,1]` and `[1,0]`, then `[0,2]`, `[1,1]`, `[2,0]`, ...),
- * so it works with infinite inputs, where {@link product} would never return.
+ * so it works with infinite inputs: {@link product} streams only its first input and
+ * buffers the rest, so it never returns past an infinite later input and is not fair
+ * across several infinite ones.
  *
  * **Guarantee.** A tuple whose indices sum to `s` is yielded no later than position
  * `C(s + n, n) - 1` (zero-based), where `n` is the number of inputs. So each tuple
