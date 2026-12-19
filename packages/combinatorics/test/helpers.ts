@@ -86,3 +86,43 @@ export function refCombinationsWithReplacement<T>(pool: T[], r: number): T[][] {
     t.map((i) => pool[i]),
   );
 }
+
+/** Seeded PRNG (mulberry32): deterministic property tests. */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A sync iterable (its own iterator) that counts `next()` calls and `return()` calls, and can throw or be finite. */
+export function closable(n = Number.POSITIVE_INFINITY, opts: { throwAt?: number } = {}) {
+  const state = { pulled: 0, closed: 0, opened: 0 };
+  const iterable: Iterable<number> = {
+    [Symbol.iterator]() {
+      state.opened++;
+      let i = 0;
+      return {
+        next(): IteratorResult<number> {
+          state.pulled++;
+          if (i === opts.throwAt) throw new Error("boom");
+          return i < n ? { value: i++, done: false } : { value: undefined, done: true };
+        },
+        return(): IteratorResult<number> {
+          state.closed++;
+          return { value: undefined, done: true };
+        },
+      };
+    },
+  };
+  return { iterable, state };
+}
+
+/** Infinite natural numbers, one-shot generator. */
+export function* nat(): Generator<number> {
+  for (let i = 0; ; i++) yield i;
+}
