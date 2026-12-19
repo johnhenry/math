@@ -144,3 +144,219 @@ export class FakeClock {
     await flush();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Closable sources: instrumented iterables for cleanup and pull-count tests.
+// ---------------------------------------------------------------------------
+
+/** Options shared by every closable source. */
+export interface ClosableOptions {
+  /** Zero-based index of the next() call that throws (the source then counts as finished). */
+  throwAt?: number;
+  /**
+   * Safety net: a source pulled more than this many times throws a "runaway" error
+   * instead of spinning forever, so an operator that never stops pulling fails fast.
+   */
+  maxPulls?: number;
+}
+
+/** What every closable source records. `closed` counts return() calls (or finally runs for generators). */
+export interface Probe {
+  /** Number of next() calls made on the source. */
+  readonly pulled: number;
+  /** Number of times the source was closed. */
+  readonly closed: number;
+  /** True once the source threw its `throwAt` error. */
+  readonly thrown: boolean;
+}
+
+export type ClosableSync = Iterator<number> & Iterable<number> & Probe;
+export type ClosableAsync = AsyncIterator<number> & AsyncIterable<number> & Probe;
+
+/** The error a closable source throws at `throwAt`. */
+export const SOURCE_BOOM = "source boom";
+/** The error an operator under test throws from a user callback. */
+export const CALLBACK_BOOM = "callback boom";
+
+const RUNAWAY = (maxPulls: number) => new Error(`runaway source: pulled more than ${maxPulls} times`);
+
+/**
+ * A plain-object sync source (not a generator) yielding 0, 1, 2, ... for `n`
+ * items (infinite by default). Records `pulled` and `closed` (return() calls).
+ * Like a generator, it is finished after it ends, throws or is closed.
+ */
+export const closable = (n = Number.POSITIVE_INFINITY, options: ClosableOptions = {}): ClosableSync => {
+  const { throwAt, maxPulls = 100_000 } = options;
+  let pulled = 0;
+  let closed = 0;
+  let thrown = false;
+  let finished = false;
+  const source = {
+    next(): IteratorResult<number> {
+      const index = pulled++;
+      if (finished) return { value: undefined, done: true };
+      if (pulled > maxPulls) {
+        finished = true;
+        throw RUNAWAY(maxPulls);
+      }
+      if (index === throwAt) {
+        finished = true;
+        thrown = true;
+        throw new Error(SOURCE_BOOM);
+      }
+      if (index >= n) {
+        finished = true;
+        return { value: undefined, done: true };
+      }
+      return { value: index, done: false };
+    },
+    return(value?: unknown): IteratorResult<number> {
+      closed++;
+      finished = true;
+      return { value: value as undefined, done: true };
+    },
+    [Symbol.iterator]() {
+      return source;
+    },
+    get pulled() {
+      return pulled;
+    },
+    get closed() {
+      return closed;
+    },
+    get thrown() {
+      return thrown;
+    },
+  };
+  return source as ClosableSync;
+};
+
+/** Asynchronous twin of {@link closable}: next() and return() return promises. */
+export const closableAsync = (n = Number.POSITIVE_INFINITY, options: ClosableOptions = {}): ClosableAsync => {
+  const inner = closable(n, options);
+  const source = {
+    async next(): Promise<IteratorResult<number>> {
+      return inner.next();
+    },
+    async return(value?: unknown): Promise<IteratorResult<number>> {
+      return (inner.return as (v?: unknown) => IteratorResult<number>)(value);
+    },
+    [Symbol.asyncIterator]() {
+      return source;
+    },
+    get pulled() {
+      return inner.pulled;
+    },
+    get closed() {
+      return inner.closed;
+    },
+    get thrown() {
+      return inner.thrown;
+    },
+  };
+  return source as ClosableAsync;
+};
+
+/**
+ * A generator source with a `finally` block, so a close shows up as `closed`.
+ * `pulled` counts next() calls on the generator object. Note a generator's
+ * `finally` also runs when it ends or throws by itself, so `closed` is only
+ * a close signal while the source is still running; tests use `closable`
+ * for "a source that threw is never closed".
+ */
+export const closableGen = (n = Number.POSITIVE_INFINITY, options: ClosableOptions = {}): ClosableSync => {
+  const { throwAt, maxPulls = 100_000 } = options;
+  const state = { pulled: 0, closed: 0, thrown: false };
+  const gen = (function* () {
+    try {
+      for (let i = 0; i < n; i++) {
+        if (state.pulled > maxPulls) throw RUNAWAY(maxPulls);
+        if (i === throwAt) {
+          state.thrown = true;
+          throw new Error(SOURCE_BOOM);
+        }
+        yield i;
+      }
+    } finally {
+      state.closed++;
+    }
+  })();
+  const next = gen.next.bind(gen);
+  Object.defineProperties(gen, {
+    next: {
+      value: (...args: [] | [unknown]) => {
+        state.pulled++;
+        return next(...args);
+      },
+    },
+    pulled: { get: () => state.pulled },
+    closed: { get: () => state.closed },
+    thrown: { get: () => state.thrown },
+  });
+  return gen as unknown as ClosableSync;
+};
+
+/** Asynchronous twin of {@link closableGen}. */
+export const closableAsyncGen = (n = Number.POSITIVE_INFINITY, options: ClosableOptions = {}): ClosableAsync => {
+  const { throwAt, maxPulls = 100_000 } = options;
+  const state = { pulled: 0, closed: 0, thrown: false };
+  const gen = (async function* () {
+    try {
+      for (let i = 0; i < n; i++) {
+        if (state.pulled > maxPulls) throw RUNAWAY(maxPulls);
+        if (i === throwAt) {
+          state.thrown = true;
+          throw new Error(SOURCE_BOOM);
+        }
+        yield i;
+      }
+    } finally {
+      state.closed++;
+    }
+  })();
+  const next = gen.next.bind(gen);
+  Object.defineProperties(gen, {
+    next: {
+      value: (...args: [] | [unknown]) => {
+        state.pulled++;
+        return next(...args);
+      },
+    },
+    pulled: { get: () => state.pulled },
+    closed: { get: () => state.closed },
+    thrown: { get: () => state.thrown },
+  });
+  return gen as unknown as ClosableAsync;
+};
+
+/**
+ * Read at most `n` items from `iterable` with manual next() calls, then close
+ * it with return() (as a consumer that stops early would). Safe on infinite
+ * output. Pass an async iterable to get a promise.
+ */
+export function takeN<T>(iterable: Iterable<T>, n: number): T[];
+export function takeN<T>(iterable: AsyncIterable<T>, n: number): Promise<T[]>;
+export function takeN<T>(iterable: Iterable<T> | AsyncIterable<T>, n: number): T[] | Promise<T[]> {
+  if (Symbol.asyncIterator in Object(iterable)) {
+    return (async () => {
+      const it = (iterable as AsyncIterable<T>)[Symbol.asyncIterator]();
+      const out: T[] = [];
+      while (out.length < n) {
+        const r = await it.next();
+        if (r.done) return out;
+        out.push(r.value);
+      }
+      await it.return?.();
+      return out;
+    })();
+  }
+  const it = (iterable as Iterable<T>)[Symbol.iterator]();
+  const out: T[] = [];
+  while (out.length < n) {
+    const r = it.next();
+    if (r.done) return out;
+    out.push(r.value);
+  }
+  it.return?.();
+  return out;
+}
