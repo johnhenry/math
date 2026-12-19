@@ -368,23 +368,8 @@ const markKnown = (reason: string, labels: string[], scenarios: Scenario[], kind
   }
 };
 
-// Found while writing this matrix; no issue filed yet. Each closes a source whose next() threw, which the
+// Found while writing this matrix; no issue filed yet. Closes a source whose next() threw, which the
 // rest of the package deliberately does not do (a source that threw is already finished).
-markKnown(
-  "closes a source whose next() threw (mapConcurrentAsync; no issue filed yet)",
-  ["mapConcurrentAsync (ordered)", "mapConcurrentAsync (unordered)"],
-  ["source throws"],
-);
-markKnown(
-  "closes a source whose next() threw (prefetchAsync; no issue filed yet)",
-  ["prefetchAsync"],
-  ["source throws"],
-);
-markKnown(
-  "closes a source whose next() threw (abortable with a signal; no issue filed yet)",
-  ["abortable (with signal)"],
-  ["source throws"],
-);
 markKnown(
   "closes a source whose next() threw (tee branch cleanup, see #138; no issue filed yet for this part)",
   ["teeSync", "teeAsync"],

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  abortable,
   everyAsync,
   findAsync,
   firstAsync,
@@ -148,4 +149,42 @@ test("transduceAsync without a signal is unchanged", async () => {
     seen.push(value);
   }
   assert.deepStrictEqual(seen, [10, 20, 30]);
+});
+
+test("abortable (with signal) does not close a source whose next() threw, but closes when an abort beats next()", async () => {
+  let returns = 0;
+  const make = (next: () => Promise<IteratorResult<number>>) => {
+    const source: AsyncIterator<number> & AsyncIterable<number> = {
+      next,
+      async return() {
+        returns++;
+        return { value: undefined, done: true };
+      },
+      [Symbol.asyncIterator]() {
+        return source;
+      },
+    };
+    return source;
+  };
+  await assert.rejects(async () => {
+    for await (const _ of abortable(
+      make(async () => {
+        throw new Error("source boom");
+      }),
+      new AbortController().signal,
+    )) {
+      // drain
+    }
+  }, /source boom/);
+  assert.equal(returns, 0);
+
+  const controller = new AbortController();
+  const hung = abortable(
+    make(() => new Promise<IteratorResult<number>>(() => {})),
+    controller.signal,
+  );
+  const pending = hung.next();
+  controller.abort();
+  await assert.rejects(pending);
+  assert.equal(returns, 1);
 });

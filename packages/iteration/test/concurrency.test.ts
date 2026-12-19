@@ -189,3 +189,64 @@ test("prefetchAsync propagates early consumer exit to the source", async () => {
   assert.strictEqual(state.closed, true, "source must be closed via return()");
   assert.ok(state.pulled < 8, "source must not have been fully drained");
 });
+
+const throwingSource = (throwAt: number) => {
+  const state = { pulled: 0, returns: 0 };
+  const source: AsyncIterator<number> & AsyncIterable<number> = {
+    async next() {
+      const index = state.pulled++;
+      if (index === throwAt) throw new Error("source boom");
+      return { value: index, done: false };
+    },
+    async return() {
+      state.returns++;
+      return { value: undefined, done: true };
+    },
+    [Symbol.asyncIterator]() {
+      return source;
+    },
+  };
+  return { source, state };
+};
+
+for (const ordered of [true, false]) {
+  test(`mapConcurrentAsync (ordered: ${ordered}) does not close a source whose next() threw`, async () => {
+    const { source, state } = throwingSource(2);
+    await assert.rejects(async () => {
+      for await (const _ of mapConcurrentAsync((x: number) => x, source, { concurrency: 2, ordered })) {
+        // drain
+      }
+    }, /source boom/);
+    assert.equal(state.returns, 0);
+  });
+
+  test(`mapConcurrentAsync (ordered: ${ordered}) closes the source once when fn throws`, async () => {
+    const { source, state } = throwingSource(Number.POSITIVE_INFINITY);
+    await assert.rejects(async () => {
+      for await (const _ of mapConcurrentAsync(
+        (_x: number) => {
+          throw new Error("fn boom");
+        },
+        source,
+        { concurrency: 2, ordered },
+      )) {
+        // drain
+      }
+    }, /fn boom/);
+    assert.equal(state.returns, 1);
+  });
+}
+
+test("prefetchAsync does not close a source whose next() threw, but closes on early exit", async () => {
+  const thrown = throwingSource(1);
+  await assert.rejects(async () => {
+    for await (const _ of prefetchAsync(2, thrown.source)) {
+      // drain
+    }
+  }, /source boom/);
+  assert.equal(thrown.state.returns, 0);
+
+  const early = throwingSource(Number.POSITIVE_INFINITY);
+  for await (const _ of prefetchAsync(2, early.source)) break;
+  assert.equal(early.state.returns, 1);
+});

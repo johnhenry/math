@@ -60,9 +60,23 @@ export const abortable = async function* <T>(
   // listener removal) can't surface as an unhandled rejection.
   aborted.catch(() => {});
   let done = false;
+  // A source whose own next() threw is finished: do not call return() on it. (An abort that merely beat a
+  // pending next() is not a throw, so the source is still closed then.)
+  let sourceThrew = false;
+  const pull = (): Promise<IteratorResult<T>> => {
+    try {
+      return Promise.resolve(it.next()).catch((error) => {
+        sourceThrew = true;
+        throw error;
+      });
+    } catch (error) {
+      sourceThrew = true;
+      throw error;
+    }
+  };
   try {
     while (true) {
-      const result = await Promise.race([Promise.resolve(it.next()), aborted]);
+      const result = await Promise.race([pull(), aborted]);
       if (result.done) {
         done = true;
         return;
@@ -71,7 +85,7 @@ export const abortable = async function* <T>(
     }
   } finally {
     signal.removeEventListener("abort", onAbort);
-    if (!done && it.return) {
+    if (!done && !sourceThrew && it.return) {
       // Close the source on abort, error, or early consumer exit --
       // fire-and-forget; see note above.
       Promise.resolve(it.return()).catch(() => {});
