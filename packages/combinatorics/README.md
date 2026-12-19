@@ -317,17 +317,18 @@ catches a `RangeError` from a count to detect a bad argument (here the answer is
 type annotations that spelled out `T[]` for the tuples. The same in both: non-iterable inputs
 are a `TypeError`, and `r` greater than the input length (without replacement) is empty.
 
-The `@johnhenry/math` source in this repository already carries the same "invalid `r` yields
-nothing" rule for these four generators, but that change has not been released: with 0.3.0,
-the invalid-`r` rows above are what you get.
+`@johnhenry/math` 0.3.1 (the last release that has these generators; they are removed in 0.4.0) already
+carries the "invalid `r` yields nothing" rule for the four generators, so the invalid-`r` rows above
+describe 0.3.0 only: with 0.3.1 they yield nothing, as they do here.
 
 ## Related packages
 
-[`@johnhenry/iteration`](https://github.com/johnhenry/math/tree/main/packages/iteration) is the
-sibling package for one-shot iterator pipelines (slicing, windowing, zipping, tees, folds and
-async variants). Its argument checking is its own: the "invalid arguments yield nothing" rule
-of this package (empty sequence, `undefined`, `0n`) is not a family-wide convention, so read the
-README of the iteration version you install rather than assuming it carries over.
+[`@johnhenry/iteration`](https://github.com/johnhenry/math/tree/main/packages/iteration) (0.2.0 and later) is
+the sibling package for one-shot iterator pipelines (slicing, windowing, zipping, tees, folds and async
+variants). The two follow different rules for invalid arguments. Iteration throws a `RangeError` at the call for
+an invalid size, count or bound (`chunkedSync(it, 0)`, `windowedSync(it, 0)`). This package does not throw for an
+invalid `r` or index: it yields an empty sequence, `undefined` or `0n`. Neither rule is a family-wide
+convention, so read the README of each package.
 
 ## License
 

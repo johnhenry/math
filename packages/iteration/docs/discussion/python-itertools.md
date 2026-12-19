@@ -57,10 +57,10 @@ rather than because JavaScript needs it anymore.
 | `range` (builtin) | `rangeSync(start, stop, step)` | `rangeAsync` | half-open, shaped like the Stage 2 `Iterator.range`; `countSync` is the inclusive-bound one |
 | `map` / `filter` (builtins) | native `Iterator.prototype.map/filter/flatMap` | `mapAsync` / `filterAsync` / `flatMapAsync` | no `mapSync`, `filterSync` or `flatMapSync` on purpose: the native helpers cover them and close correctly |
 | `unique_everseen` (recipe in Python's `itertools` docs); more-itertools `unique_everseen` / `distinct` | `uniqueSync` | `uniqueAsync` | global, unbounded-memory dedupe by key; there is no `distinctSync`, and consecutive-only is the `dedupe` transducer |
-| `product` | — (moved: `Combinatorics.product` in `@johnhenry/math`) | — | sync only; buffers every input before yielding |
-| `permutations` | — (moved: `Combinatorics.permutations`) | — | `r` optional (defaults to full length) |
-| `combinations` | — (moved: `Combinatorics.combinations`) | — | — |
-| `combinations_with_replacement` | — (moved: `Combinatorics.combinationsWithReplacement`) | — | — |
+| `product` | — (in `@johnhenry/combinatorics`: `product`) | — | sync only; the combinatorics `product` pulls its first input lazily and buffers the others |
+| `permutations` | — (in `@johnhenry/combinatorics`: `permutations`) | — | `r` optional (defaults to full length) |
+| `combinations` | — (in `@johnhenry/combinatorics`: `combinations`) | — | — |
+| `combinations_with_replacement` | — (in `@johnhenry/combinatorics`: `combinationsWithReplacement`) | — | — |
 | `cycle` | `cycleSync` | `cycleAsync` | buffers a one-shot source (e.g. a generator) on first pass so it can be replayed |
 | `repeat` | `repeatSync` | `repeatAsync` | `times` optional, defaults to infinite; otherwise an integer `>= 0` (a `RangeError` at the call for anything else) |
 | `starmap` | `starmapSync` | `starmapAsync` | — |
@@ -96,23 +96,21 @@ not merge non-adjacent occurrences of the same key. Sort the input first
 (by the same key function) if you want every occurrence of a key merged
 into a single group.
 
-### Combinatorics lives in `@johnhenry/math`, not here
+### Combinatorics lives in `@johnhenry/combinatorics`, not here
 
 `product`, `permutations`, `combinations`, and `combinationsWithReplacement`
 are no longer part of this package, and the `Async` variants were dropped.
-The synchronous enumerators are `Combinatorics.product`,
-`Combinatorics.permutations`, `Combinatorics.combinations`, and
-`Combinatorics.combinationsWithReplacement` in `@johnhenry/math`.
+They are in [`@johnhenry/combinatorics`](../../../combinatorics) (`packages/combinatorics` in this repository,
+published on npm). The `Combinatorics.product`, `.permutations`, `.combinations` and
+`.combinationsWithReplacement` statics in `@johnhenry/math` are deprecated and are being removed in
+`@johnhenry/math` 0.4.0; the counting functions (`Combinatorics.factorial`, `binomial`, ...) stay there.
 
 They are inherently "materialize fully, then compute" algorithms, as in
 Python (CPython's own docs note that `product()` completely consumes its
-input iterables before producing any output), so they buffer their inputs
-before yielding anything and never resolve on an unbounded source. For an
-async source, collect it with `exhaustAsync` from this package and pass the
-array to the sync enumerator.
-
-A dedicated `@johnhenry/combinatorics` package is planned to take over
-enumeration. It does not exist yet.
+input iterables before producing any output), so apart from the first input
+of `product`, which streams, they buffer their inputs before yielding and never
+resolve on an unbounded source. For an async source, collect it with
+`exhaustAsync` from this package and pass the array to the sync enumerator.
 
 ### `quantify` avoids colliding with `count`, and `fold` avoids colliding with `reduce`
 
