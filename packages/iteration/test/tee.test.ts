@@ -273,7 +273,9 @@ test("teeSync: a source that threw is never closed", () => {
   const [a, b] = teeSync(2)(src);
   assert.strictEqual(a!.next().value, 0);
   assert.throws(() => a!.next(), { message: /./ });
-  assert.deepStrictEqual([...b!], [0]); // b drains its buffer; the finished source yields nothing more
+  // b drains its buffer, then sees the same error (a clean end would silently truncate its data)
+  assert.strictEqual(b!.next().value, 0);
+  assert.throws(() => b!.next(), { message: /./ });
   assert.strictEqual(src.closed, 0);
 });
 
@@ -439,7 +441,11 @@ test('teeAsync overflow "wait": return() on a blocked branch settles at once and
   const pulledBefore = src.pulled;
   const closing = a!.return(undefined);
   const outcome = await Promise.race([blocked, new Promise<string>((r) => setTimeout(() => r("PENDING"), 100))]);
-  assert.deepStrictEqual(outcome, { done: true, value: undefined }, "the blocked next() ends once its branch is closed");
+  assert.deepStrictEqual(
+    outcome,
+    { done: true, value: undefined },
+    "the blocked next() ends once its branch is closed",
+  );
   await closing;
   await b!.next(); // another branch reads: nothing may be pulled for the closed branch
   await flush();

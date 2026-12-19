@@ -381,14 +381,6 @@ type Scenario = "return" | "break" | "short-circuit" | "callback throws" | "sour
  */
 const KNOWN: Record<string, string> = {};
 
-const markKnown = (reason: string, labels: string[], scenarios: Scenario[], kinds?: Kind[]): void => {
-  for (const label of labels) {
-    for (const scenario of scenarios) {
-      for (const kind of kinds ?? [undefined]) KNOWN[`${label} | ${scenario}${kind ? `/${kind}` : ""}`] = reason;
-    }
-  }
-};
-
 const knownFor = (label: string, scenario: string, kind: Kind): string | undefined =>
   KNOWN[`${label} | ${scenario}/${kind}`] ?? KNOWN[`${label} | ${scenario}`] ?? KNOWN[`${label} | *`];
 

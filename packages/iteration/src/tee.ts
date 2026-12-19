@@ -96,11 +96,15 @@ const refCount = (num: number, closeSource: () => unknown) => {
  * finally block, never runs). `onClose` may return a promise to wait for.
  */
 const trackClose = <G extends Generator<unknown> | AsyncGenerator<unknown>>(gen: G, onClose: () => unknown): G => {
-  const original = gen.return.bind(gen) as (value?: unknown) => unknown;
-  (gen as { return: (value?: unknown) => unknown }).return = (value?: unknown) => {
-    const closing = onClose();
-    return closing instanceof Promise ? closing.then(() => original(value)) : original(value);
-  };
+  // throw() before the first next() ends the generator without running its finally block, so it
+  // needs the same close tracking as return().
+  for (const method of ["return", "throw"] as const) {
+    const original = gen[method].bind(gen) as (value?: unknown) => unknown;
+    (gen as unknown as Record<string, (value?: unknown) => unknown>)[method] = (value?: unknown) => {
+      const closing = onClose();
+      return closing instanceof Promise ? closing.then(() => original(value)) : original(value);
+    };
+  }
   return gen;
 };
 
@@ -125,6 +129,8 @@ export const teeSync =
     const buffers: T[][] = new Array(num).fill(null).map(() => []);
     const refs = refCount(num, () => source.return?.());
     const { open } = refs;
+    // The error the source threw, rethrown to every branch that pulls afterwards (never pull a failed source again).
+    let failure: { error: unknown } | undefined;
 
     const next = (i: number): T | typeof DONE => {
       const buffer = buffers[i] as T[];
@@ -134,11 +140,13 @@ export const teeSync =
       if (overflow === "error" && buffers.some((b, j) => j !== i && open[j] && b.length >= limit)) {
         throw overflowError("teeSync", limit);
       }
+      if (failure) throw failure.error; // the source already threw: every branch sees that error
       let x: IteratorResult<T>;
       try {
         x = source.next();
       } catch (error) {
         refs.finish(); // a source that threw is already finished: never return() it
+        failure = { error };
         throw error;
       }
       if (x.done) {
@@ -190,6 +198,8 @@ export const teeAsync =
     // than each independently issuing their own source.next() call.
     let inFlight: Promise<unknown> | null = null;
     let sourceDone = false;
+    // The error the source threw, rethrown to every branch that pulls afterwards (never pull a failed source again).
+    let failure: { error: unknown } | undefined;
     // Branches blocked by overflow "wait", woken whenever a buffer shrinks
     // or a branch closes.
     let waiters: Array<() => void> = [];
@@ -201,6 +211,7 @@ export const teeAsync =
     const full = (i: number) => buffers.some((b, j) => j !== i && open[j] && b.length >= limit);
 
     const next = async (i: number): Promise<T | typeof DONE> => {
+      if (!open[i]) return DONE; // closed while waiting: pull nothing more on this branch's behalf
       const buffer = buffers[i] as T[];
       if (buffer.length !== 0) {
         const value = buffer.shift() as T;
@@ -210,6 +221,7 @@ export const teeAsync =
       if (sourceDone) {
         return DONE;
       }
+      if (failure) throw failure.error;
       if (inFlight) {
         // Someone else is already pulling for this turn -- wait for it, then
         // re-evaluate: our buffer will have been fed by the puller (unless
@@ -230,6 +242,7 @@ export const teeAsync =
           x = await source.next();
         } catch (error) {
           refs.finish(); // a source that threw is already finished: never return() it
+          failure = { error };
           throw error;
         }
         if (x.done) {

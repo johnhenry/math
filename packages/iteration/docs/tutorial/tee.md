@@ -20,7 +20,11 @@ a.return(); // closes branch a only; the source stays open
 [...b]; // b still sees every item; the source is closed when b finishes
 ```
 
-A source that ends or throws by itself is never `return()`ed. A source error reaches the branches that pull it.
+A source that ends or throws by itself is never `return()`ed. A source error is rethrown to every branch that pulls
+after it (a branch still drains the items buffered before the failure first).
+
+A branch that is never started or closed counts as open: it keeps the source open, so close every branch you do not
+read (`branch.return()`).
 
 With `{ limit, overflow }`, closed branches are ignored: they cannot trigger `"error"` or `"drop-oldest"` overflow
 and `"wait"` no longer waits for them.
