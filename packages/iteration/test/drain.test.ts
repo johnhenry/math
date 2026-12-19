@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ReducerStep, reduceAsync, reduceSync } from "../src/index.ts";
+import { HALT, type ReducerStep, reduceAsync, reduceSync, transducers } from "../src/index.ts";
 import { asyncFromArray } from "./helpers.ts";
 
 // A step written like downstream consumers do: push many items, return the same buffer.
@@ -112,4 +112,36 @@ test("drain: the buffer is empty between steps (step sees the same drained array
   assert.deepStrictEqual([...reduceSync([1, 2, 3], step, buf)], [1, 1, 2, 2, 3, 3]);
   assert.deepStrictEqual(seen, [0, 0, 0]);
   assert.deepStrictEqual(buf, []);
+});
+
+// A step that halts after two items, as take(2) does.
+const haltingStep = (): ReducerStep<number> => {
+  let n = 0;
+  return (init, item) => {
+    if (n >= 2) return HALT;
+    n++;
+    init.push(item);
+    return init;
+  };
+};
+
+test("ignore_halt: a HALT from the step is ignored, not used as the buffer (sync)", () => {
+  assert.deepEqual([...reduceSync([1, 2, 3, 4, 5], haltingStep(), [], true)], [1, 2]);
+});
+
+test("ignore_halt: a HALT from the step is ignored, not used as the buffer (async)", async () => {
+  const out: number[] = [];
+  for await (const v of reduceAsync<number, number>(asyncFromArray([1, 2, 3, 4, 5]), haltingStep(), [], true)) out.push(v);
+  assert.deepEqual(out, [1, 2]);
+});
+
+test("ignore_halt: take(2) through reduceSync/reduceAsync still yields its two items", async () => {
+  const emit: ReducerStep<number> = (b, i) => {
+    b.push(i);
+    return b;
+  };
+  assert.deepEqual([...reduceSync([1, 2, 3, 4], transducers.take<number>(2)(emit), [], true)], [1, 2]);
+  const out: number[] = [];
+  for await (const v of reduceAsync<number, number>(asyncFromArray([1, 2, 3, 4]), transducers.take<number>(2)(emit), [], true)) out.push(v);
+  assert.deepEqual(out, [1, 2]);
 });
