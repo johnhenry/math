@@ -15,19 +15,18 @@ const fns = [
 ] as const;
 
 test("combinations: CPython order", () => {
-  assert.deepStrictEqual([...combinations([1, 2, 3], 2)], [
-    [1, 2],
-    [1, 3],
-    [2, 3],
-  ]);
-  assert.deepStrictEqual([...combinationsWithReplacement("ABC", 2)].map((t) => t.join("")), [
-    "AA",
-    "AB",
-    "AC",
-    "BB",
-    "BC",
-    "CC",
-  ]);
+  assert.deepStrictEqual(
+    [...combinations([1, 2, 3], 2)],
+    [
+      [1, 2],
+      [1, 3],
+      [2, 3],
+    ],
+  );
+  assert.deepStrictEqual(
+    [...combinationsWithReplacement("ABC", 2)].map((t) => t.join("")),
+    ["AA", "AB", "AC", "BB", "BC", "CC"],
+  );
 });
 
 for (const { name, fn } of fns) {
@@ -73,7 +72,7 @@ for (const { name, fn } of fns) {
     const first = g.next().value as number[];
     first[0] = 99;
     first.length = 0;
-    assert.deepStrictEqual(g.next().value, [1, 3]);
+    assert.deepStrictEqual(g.next().value, name === "combinations" ? [1, 3] : [1, 2]);
   });
 }
 

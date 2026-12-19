@@ -27,16 +27,22 @@ test("product: input matrix", () => {
   assert.deepStrictEqual([...product([], [1, 2])], []);
   assert.deepStrictEqual([...product([7])], [[7]], "single input, single item");
   assert.deepStrictEqual([...product([1, 2, 3])], [[1], [2], [3]]);
-  assert.deepStrictEqual([...product(gen([1, 2]), gen(["x"]))], [
-    [1, "x"],
-    [2, "x"],
-  ]);
-  assert.deepStrictEqual([...product(new Set([1, 2]), "ab")], [
-    [1, "a"],
-    [1, "b"],
-    [2, "a"],
-    [2, "b"],
-  ]);
+  assert.deepStrictEqual(
+    [...product(gen([1, 2]), gen(["x"]))],
+    [
+      [1, "x"],
+      [2, "x"],
+    ],
+  );
+  assert.deepStrictEqual(
+    [...product(new Set([1, 2]), "ab")],
+    [
+      [1, "a"],
+      [1, "b"],
+      [2, "a"],
+      [2, "b"],
+    ],
+  );
 });
 
 test("product: the same one-shot generator twice equals the same array twice", () => {
@@ -52,7 +58,13 @@ test("product: the same one-shot generator twice equals the same array twice", (
 test("product: distinct one-shot iterators are still independent", () => {
   const a = gen([1, 2]);
   const b = gen([3, 4]);
-  assert.deepStrictEqual([...product(a, b)], refProduct([[1, 2], [3, 4]]));
+  assert.deepStrictEqual(
+    [...product(a, b)],
+    refProduct([
+      [1, 2],
+      [3, 4],
+    ]),
+  );
 });
 
 test("product: inputs are exhausted before the first yield (buffered)", () => {
@@ -120,12 +132,15 @@ test("cartesianPower: n matrix", () => {
   assert.deepStrictEqual([...cartesianPower([], 2)], []);
   assert.deepStrictEqual([...cartesianPower([1, 2], -0)], [[]]);
   assert.deepStrictEqual([...cartesianPower([1, 2], 1)], [[1], [2]]);
-  assert.deepStrictEqual([...cartesianPower([1, 2], 2)], [
-    [1, 1],
-    [1, 2],
-    [2, 1],
-    [2, 2],
-  ]);
+  assert.deepStrictEqual(
+    [...cartesianPower([1, 2], 2)],
+    [
+      [1, 1],
+      [1, 2],
+      [2, 1],
+      [2, 2],
+    ],
+  );
   for (const [label, bad] of BAD_ARGS) {
     assert.deepStrictEqual(takeN(cartesianPower([1, 2], bad as number), BOUND), [], `n=${label}`);
   }
