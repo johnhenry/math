@@ -57,6 +57,7 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ### Fixed
 
+- `@johnhenry/math`, `@johnhenry/math-sample`, `@johnhenry/math-prototype-patch`: the npm tarballs now include the MIT `LICENSE` file; a test checks every package's pack listing (#167).
 - `@johnhenry/math`: `0/0` no longer silently simplifies to `0` — `simplifyOnce`'s division case
   checked only whether the numerator was zero, so the indeterminate form `0/0` fell through to
   the same shortcut as an ordinary `0/x` and collapsed to `0`; a zero denominator is now checked
