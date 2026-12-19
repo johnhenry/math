@@ -150,52 +150,57 @@ export const debounceAsync = <T>(
   { clock = systemClock, signal }: TimeOptions = {},
 ): AsyncGenerator<T> => {
   checkMs("debounceAsync", ms);
-  return timed<T>(iterable, { signal }, () => clock.now(), (emit) => {
-    let timer: unknown;
-    let armed = false;
-    let waiting = false;
-    let value: T | undefined;
-    let lastAt = 0;
-    const fire = () => {
-      armed = false;
-      if (!waiting) return;
-      // Re-arm rather than reset the timer on every value: one timer per
-      // quiet period instead of one per value.
-      const elapsed = clock.now() - lastAt;
-      if (elapsed < ms) {
-        armed = true;
-        timer = clock.setTimeout(fire, ms - elapsed);
-        return;
-      }
-      const out = value as T;
-      waiting = false;
-      value = undefined;
-      emit(out);
-    };
-    return {
-      onValue(next) {
-        value = next;
-        waiting = true;
-        lastAt = clock.now();
-        if (!armed) {
+  return timed<T>(
+    iterable,
+    { signal },
+    () => clock.now(),
+    (emit) => {
+      let timer: unknown;
+      let armed = false;
+      let waiting = false;
+      let value: T | undefined;
+      let lastAt = 0;
+      const fire = () => {
+        armed = false;
+        if (!waiting) return;
+        // Re-arm rather than reset the timer on every value: one timer per
+        // quiet period instead of one per value.
+        const elapsed = clock.now() - lastAt;
+        if (elapsed < ms) {
           armed = true;
-          timer = clock.setTimeout(fire, ms);
+          timer = clock.setTimeout(fire, ms - elapsed);
+          return;
         }
-      },
-      onEnd() {
-        if (armed) clock.clearTimeout(timer);
-        armed = false;
-        if (waiting) {
-          waiting = false;
-          emit(value as T);
-        }
-      },
-      dispose() {
-        if (armed) clock.clearTimeout(timer);
-        armed = false;
-      },
-    };
-  });
+        const out = value as T;
+        waiting = false;
+        value = undefined;
+        emit(out);
+      };
+      return {
+        onValue(next) {
+          value = next;
+          waiting = true;
+          lastAt = clock.now();
+          if (!armed) {
+            armed = true;
+            timer = clock.setTimeout(fire, ms);
+          }
+        },
+        onEnd() {
+          if (armed) clock.clearTimeout(timer);
+          armed = false;
+          if (waiting) {
+            waiting = false;
+            emit(value as T);
+          }
+        },
+        dispose() {
+          if (armed) clock.clearTimeout(timer);
+          armed = false;
+        },
+      };
+    },
+  );
 };
 
 /**
@@ -224,54 +229,59 @@ export const throttleAsync = <T>(
   if (!leading && !trailing) {
     throw new RangeError("throttleAsync: leading and trailing cannot both be false");
   }
-  return timed<T>(iterable, { signal }, () => clock.now(), (emit) => {
-    let timer: unknown;
-    let open = false;
-    let waiting = false;
-    let value: T | undefined;
-    const close = () => {
-      open = false;
-      if (trailing && waiting) {
-        const out = value as T;
-        waiting = false;
-        value = undefined;
-        emit(out);
-        openWindow();
-      }
-    };
-    const openWindow = () => {
-      open = true;
-      timer = clock.setTimeout(close, ms);
-    };
-    return {
-      onValue(next) {
-        if (open) {
-          if (trailing) {
+  return timed<T>(
+    iterable,
+    { signal },
+    () => clock.now(),
+    (emit) => {
+      let timer: unknown;
+      let open = false;
+      let waiting = false;
+      let value: T | undefined;
+      const close = () => {
+        open = false;
+        if (trailing && waiting) {
+          const out = value as T;
+          waiting = false;
+          value = undefined;
+          emit(out);
+          openWindow();
+        }
+      };
+      const openWindow = () => {
+        open = true;
+        timer = clock.setTimeout(close, ms);
+      };
+      return {
+        onValue(next) {
+          if (open) {
+            if (trailing) {
+              value = next;
+              waiting = true;
+            }
+            return;
+          }
+          if (leading) {
+            emit(next);
+          } else {
             value = next;
             waiting = true;
           }
-          return;
-        }
-        if (leading) {
-          emit(next);
-        } else {
-          value = next;
-          waiting = true;
-        }
-        openWindow();
-      },
-      onEnd() {
-        if (open) clock.clearTimeout(timer);
-        open = false;
-        if (trailing && waiting) {
-          waiting = false;
-          emit(value as T);
-        }
-      },
-      dispose() {
-        if (open) clock.clearTimeout(timer);
-        open = false;
-      },
-    };
-  });
+          openWindow();
+        },
+        onEnd() {
+          if (open) clock.clearTimeout(timer);
+          open = false;
+          if (trailing && waiting) {
+            waiting = false;
+            emit(value as T);
+          }
+        },
+        dispose() {
+          if (open) clock.clearTimeout(timer);
+          open = false;
+        },
+      };
+    },
+  );
 };

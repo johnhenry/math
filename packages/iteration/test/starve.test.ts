@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { yieldOps } from "../src/internal.ts";
 import {
   combineLatestAsync,
   debounceAsync,
@@ -9,6 +8,7 @@ import {
   throttleAsync,
   withLatestFromAsync,
 } from "../src/index.ts";
+import { yieldOps } from "../src/internal.ts";
 
 /** A source that resolves on microtasks only; counts pulls and closes. */
 const micro = (n: number) => {
@@ -56,17 +56,24 @@ test("debounceAsync lets timers fire while a microtask-only source is drained", 
   for await (const v of debounceAsync(1, src.iterable)) out.push(v);
   assert.ok(probe.firedAt !== null && probe.firedAt < N, "timer fired during the pump");
   assert.strictEqual(out.at(-1), N - 1, "the last value is still emitted");
-  assert.deepStrictEqual(out, [...out].sort((a, b) => a - b), "values stay in order");
+  assert.deepStrictEqual(
+    out,
+    [...out].sort((a, b) => a - b),
+    "values stay in order",
+  );
 });
 
 test("latestAsync, sampleAsync, combineLatestAsync, withLatestFromAsync let timers fire", async () => {
   const makers: Array<(src: AsyncIterable<number>) => AsyncIterable<unknown>> = [
     (s) => latestAsync(s),
     (s) =>
-      sampleAsync(s, (async function* () {
-        await new Promise((r) => setTimeout(r, 20));
-        yield 1;
-      })()),
+      sampleAsync(
+        s,
+        (async function* () {
+          await new Promise((r) => setTimeout(r, 20));
+          yield 1;
+        })(),
+      ),
     (s) => combineLatestAsync([s]),
     (s) =>
       withLatestFromAsync(

@@ -26,13 +26,13 @@ import {
   type AnyIterable,
   closeAll,
   createFailure,
+  createSlice,
   type Entry,
   entryOf,
   type Failure,
   listenAbort,
   pull,
   Wakeup,
-  createSlice,
   yieldToMacrotask,
 } from "./internal.ts";
 

@@ -170,13 +170,19 @@ export const closeAllSync = (entries: Iterable<{ it: Iterator<unknown>; done: bo
  * `yieldOps.count` counts the yields (a test hook).
  */
 export const yieldOps = { count: 0 };
-type Channel = { port1: { onmessage: (() => void) | null; unref?: () => void }; port2: { postMessage(m: unknown): void } };
+type Channel = {
+  port1: { onmessage: (() => void) | null; unref?: () => void };
+  port2: { postMessage(m: unknown): void };
+};
 let channel: Channel | undefined;
-let channelWaiters: Array<() => void> = [];
+const channelWaiters: Array<() => void> = [];
 export const yieldToMacrotask = (): Promise<void> => {
   yieldOps.count++;
   return new Promise<void>((resolve) => {
-    const g = globalThis as unknown as { setImmediate?: (cb: () => void) => unknown; MessageChannel?: new () => Channel };
+    const g = globalThis as unknown as {
+      setImmediate?: (cb: () => void) => unknown;
+      MessageChannel?: new () => Channel;
+    };
     if (typeof g.setImmediate === "function") {
       g.setImmediate(resolve);
     } else if (typeof g.MessageChannel === "function") {
