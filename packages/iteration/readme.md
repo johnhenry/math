@@ -164,26 +164,83 @@ for await (const a of asyncFrom(4, 5, 6)) {
 
 ### `zipSync` & `zipAsync`
 
-Zip several iterators together, stopping at the shortest one. `zipAsync` pulls
-the next value from every input in parallel each round, and accepts a mix of
-sync and async iterables.
+Zip several iterables together. The call is shaped like the native
+`Iterator.zip(iterables, { mode, padding })`: one iterable of iterables, then an
+options bag. `zipAsync` pulls the next value from every open input in parallel
+each round, and accepts a mix of sync and async iterables.
 
 ```javascript
 import { zipSync, zipAsync } from "@johnhenry/iteration";
-for (const pair of zipSync([1, 2, 3], ["a", "b", "c"])) {
+for (const pair of zipSync([[1, 2, 3], ["a", "b", "c"]])) {
   console.log(pair);
 } // logs [1,'a'], [2,'b'], [3,'c']
-for await (const pair of zipAsync([1, 2, 3], ["a", "b"])) {
+for await (const pair of zipAsync([[1, 2, 3], ["a", "b"]])) {
   console.log(pair);
 } // logs [1,'a'], [2,'b'] -- stops at the shorter input
+
+[...zipSync([[1, 2, 3], ["a"]], { mode: "longest", padding: [0, "-"] })];
+// [[1,'a'],[2,'-'],[3,'-']]
+[...zipSync([[1, 2], ["a"]], { mode: "strict" })]; // throws a TypeError
 ```
 
-When the zip ends (the shortest input runs out), when an input throws, or
-when the consumer exits early, every input that has not ended is closed
-with `return()`, so generator `finally` blocks and the resources they guard
-are released. The same holds for `zipLongestSync`/`zipLongestAsync`. An input
-that ended or threw is not closed again. `zipAsync` does not take a
-`{ signal }`; wrap it in `abortable` for cancellation.
+| `mode` | When inputs differ in length |
+| --- | --- |
+| `"shortest"` (default) | stops when any input ends and closes the others |
+| `"longest"` | goes on until every input has ended; `padding` (an iterable) gives one value per input by position, a missing value is `undefined`; an input that ended is not closed |
+| `"strict"` | throws a `TypeError` when the inputs do not all end together, after closing the ones still open |
+
+With no inputs the zip is empty (as in Python and the native method). The
+types keep the tuple: `zipSync([[1, 2], ["a", "b"]])` yields `[number, string]`,
+and `mode: "longest"` adds the padding type (`T[K] | P`; the padding type is
+`undefined` when there is none, and a padding iterable shorter than the input
+list also yields `undefined` for the rest, which the type does not show).
+Passing the same iterator twice advances it once per position, alternately,
+as the native method does, and the zip calls its `return()` once per position
+(twice) when it closes the inputs, as the native method does; `roundRobin` and
+`interleave` close such an iterator once. Strings are accepted as inputs (the native method
+rejects them).
+
+`zipKeyedSync` / `zipKeyedAsync` take an object of iterables and yield
+objects with the same keys (null-prototype objects, as `Iterator.zipKeyed`
+makes). `padding` is an object keyed the same way.
+
+```javascript
+[...zipKeyedSync({ a: [0, 1], b: [3, 4, 5] }, { mode: "longest", padding: { a: -1 } })];
+// [{ a: 0, b: 3 }, { a: 1, b: 4 }, { a: -1, b: 5 }]
+```
+
+When the zip ends (the shortest input runs out), when an input throws, when a
+strict zip finds unequal lengths, or when the consumer exits early, every
+input that has not ended is closed with `return()`, so generator `finally`
+blocks and the resources they guard are released. An input that ended or
+threw is not closed again. `zipAsync` does not take a `{ signal }`; wrap it in
+`abortable` for cancellation.
+
+**Migrating from the positional form.** `zipSync(a, b)` and `zipAsync(a, b)`
+became `zipSync([a, b])` and `zipAsync([a, b])`. `zipLongestSync(fill, ...iterables)` and
+`zipLongestAsync` keep working as deprecated wrappers over
+`{ mode: "longest", padding }`; they now agree with `zipSync` that no inputs
+gives an empty zip.
+
+Which old calls fail, and which do not:
+
+- **Throw a `TypeError` that names the new form:** every call with two or more
+  arguments whose second argument is an iterable (arrays, strings, Sets, Maps,
+  generators, async iterables), so `zipSync(a, b)` and `zipAsync(a, b, c)` with
+  any kind of input; a first argument that is not an iterable (a string, a
+  number, `undefined`, so `zipSync()` too); and a one-argument call whose
+  elements are not iterable (`zipSync([1, 2, 3])`).
+- **Do not throw; they are read as the new form:** a one-argument call whose
+  argument is an iterable of iterables. The old `zipSync(["ab", "cd"])` gave
+  `[["ab"], ["cd"]]` (each item in a one-element tuple); it now gives
+  `[["a", "c"], ["b", "d"]]`, and `zipSync(arrayOfArrays)` now transposes it.
+  Search your code for one-argument `zipSync`/`zipAsync` calls when upgrading.
+- Calls that already used `zipLongest*` are unchanged.
+
+The library always runs its own implementation; it does not branch to a
+native `Iterator.zip`. The conformance test in `test/zip.test.ts` compares
+`zipSync` with the native method whenever an engine has it, and also checks a
+literal table of the proposal's behaviors everywhere.
 
 ## Transformation: transducers
 
@@ -687,7 +744,7 @@ compressSync(["a", "b", "c", "d"], [1, 0, 1, 0]); // yields 'a', 'c'
 [...uniqueSync([1, 1, 2, 3, 2, 1])]; // [1,2,3]
 [...enumerateSync(["a", "b"])]; // [[0,'a'],[1,'b']]
 [...starmapSync((a, b) => a + b, [[1, 2], [3, 4]])]; // [3,7]
-[...zipLongestSync(null, [1, 2, 3], ["a", "b"])]; // [[1,'a'],[2,'b'],[3,null]]
+[...zipLongestSync(null, [1, 2, 3], ["a", "b"])]; // [[1,'a'],[2,'b'],[3,null]] (deprecated: zipSync([...], { mode: "longest", padding }))
 [...isliceSync([1, 2, 3, 4, 5, 6, 7, 8], 1, 8, 2)]; // [2,4,6,8]
 ```
 

@@ -128,8 +128,24 @@ const cases: Array<[mode: "sync" | "async", Case]> = [
   ...twins("concat", (f, s) => f(s), { read: 3, pulled: 3 }),
   ...twins("chain", (f, s) => f(s), { read: 3, pulled: 3 }),
   ...twins("conjoin", (f, s) => f(s, 1), { read: 3, pulled: 3 }),
-  ...twins("zip", (f, s) => f(s, ints()), { label: "(source first)", read: 3, pulled: 3 }),
-  ...twins("zip", (f, s) => f(ints(), s), { label: "(source second)", read: 3, pulled: 3 }),
+  ...twins("zip", (f, s) => f([s, ints()]), { label: "(source first)", read: 3, pulled: 3 }),
+  ...twins("zip", (f, s) => f([ints(), s]), { label: "(source second)", read: 3, pulled: 3 }),
+  ...twins("zip", (f, s) => f([s, ints()], { mode: "longest" }), {
+    label: "(longest, source first)",
+    read: 3,
+    pulled: 3,
+  }),
+  ...twins("zip", (f, s) => f([ints(), s], { mode: "longest" }), {
+    label: "(longest, source second)",
+    read: 3,
+    pulled: 3,
+  }),
+  ...twins("zip", (f, s) => f([s, ints()], { mode: "strict" }), {
+    label: "(strict, source first)",
+    read: 3,
+    pulled: 3,
+  }),
+  ...twins("zipKeyed", (f, s) => f({ a: s, b: ints() }), { label: "(source first)", read: 3, pulled: 3 }),
   ...twins("zipLongest", (f, s) => f(0, s, ints()), { read: 3, pulled: 3 }),
   // --- consumers ---
   ...twins("first", (f, s) => f(s), { read: "consumer", pulled: 1 }),

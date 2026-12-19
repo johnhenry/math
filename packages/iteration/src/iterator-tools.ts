@@ -314,68 +314,381 @@ export const conjoinAsync = async function* <T>(
 };
 
 /**
- * Zips synchronous iterators
+ * How a zip treats inputs of different lengths (the same three modes as the
+ * native `Iterator.zip`): `"shortest"` stops when any input ends and closes
+ * the rest; `"longest"` goes on until every input has ended, using `padding`
+ * for the ones that have; `"strict"` throws a `TypeError` when the inputs do
+ * not all end together.
+ */
+export type ZipMode = "shortest" | "longest" | "strict";
+
+/** Options for {@link zipSync} and {@link zipAsync}. `padding` is read only in `"longest"` mode. */
+export interface ZipOptions {
+  mode?: ZipMode;
+  padding?: Iterable<unknown>;
+}
+
+type ZipSyncInputs<T extends readonly unknown[]> = { [K in keyof T]: Iterable<T[K]> };
+type ZipAsyncInputs<T extends readonly unknown[]> = { [K in keyof T]: AsyncIterable<T[K]> | Iterable<T[K]> };
+type ZipElement<I> = I extends Iterable<infer E> ? E : never;
+type ZipAsyncElement<I> = I extends AsyncIterable<infer E> ? E : I extends Iterable<infer E> ? E : never;
+type ZipSyncRecord<T> = { [K in keyof T]: Iterable<T[K]> };
+type ZipAsyncRecord<T> = { [K in keyof T]: AsyncIterable<T[K]> | Iterable<T[K]> };
+
+/** The call signatures of {@link zipSync}. */
+export interface ZipSync {
+  <T extends readonly unknown[], P = undefined>(
+    iterables: ZipSyncInputs<T>,
+    options: { mode: "longest"; padding?: Iterable<P> },
+  ): Generator<{ [K in keyof T]: T[K] | P }>;
+  <T extends readonly unknown[]>(
+    iterables: ZipSyncInputs<T>,
+    options?: { mode?: "shortest" | "strict"; padding?: Iterable<unknown> },
+  ): Generator<T>;
+  <T extends readonly unknown[]>(iterables: ZipSyncInputs<T>, options?: ZipOptions): Generator<readonly unknown[]>;
+  // Any other iterable of iterables (a Set, a generator): rows are arrays of the element type.
+  <I extends Iterable<unknown>, P = undefined>(
+    iterables: Iterable<I>,
+    options: { mode: "longest"; padding?: Iterable<P> },
+  ): Generator<Array<ZipElement<I> | P>>;
+  <I extends Iterable<unknown>>(
+    iterables: Iterable<I>,
+    options?: { mode?: "shortest" | "strict"; padding?: Iterable<unknown> },
+  ): Generator<Array<ZipElement<I>>>;
+  <I extends Iterable<unknown>>(iterables: Iterable<I>, options?: ZipOptions): Generator<readonly unknown[]>;
+}
+
+/** The call signatures of {@link zipAsync}. */
+export interface ZipAsync {
+  <T extends readonly unknown[], P = undefined>(
+    iterables: ZipAsyncInputs<T>,
+    options: { mode: "longest"; padding?: Iterable<P> },
+  ): AsyncGenerator<{ [K in keyof T]: T[K] | P }>;
+  <T extends readonly unknown[]>(
+    iterables: ZipAsyncInputs<T>,
+    options?: { mode?: "shortest" | "strict"; padding?: Iterable<unknown> },
+  ): AsyncGenerator<T>;
+  <T extends readonly unknown[]>(
+    iterables: ZipAsyncInputs<T>,
+    options?: ZipOptions,
+  ): AsyncGenerator<readonly unknown[]>;
+  // Any other iterable of iterables (a Set, a generator): rows are arrays of the element type.
+  <I extends AsyncIterable<unknown> | Iterable<unknown>, P = undefined>(
+    iterables: Iterable<I>,
+    options: { mode: "longest"; padding?: Iterable<P> },
+  ): AsyncGenerator<Array<ZipAsyncElement<I> | P>>;
+  <I extends AsyncIterable<unknown> | Iterable<unknown>>(
+    iterables: Iterable<I>,
+    options?: { mode?: "shortest" | "strict"; padding?: Iterable<unknown> },
+  ): AsyncGenerator<Array<ZipAsyncElement<I>>>;
+  <I extends AsyncIterable<unknown> | Iterable<unknown>>(
+    iterables: Iterable<I>,
+    options?: ZipOptions,
+  ): AsyncGenerator<readonly unknown[]>;
+}
+
+/**
+ * What a `mode: "longest"` keyed zip yields: a key whose input ended gets its entry from
+ * `padding`, or `undefined` when `padding` has no (required) entry for it.
+ */
+type ZipKeyedLongest<T, Pad> = {
+  [K in keyof T]: K extends keyof Pad
+    ? {} extends Pick<Pad, K>
+      ? T[K] | Pad[K] | undefined
+      : T[K] | Pad[K]
+    : T[K] | undefined;
+};
+
+/** The call signatures of {@link zipKeyedSync}. */
+export interface ZipKeyedSync {
+  <T extends object, Pad extends { [K in keyof T]?: unknown } = {}>(
+    iterables: ZipSyncRecord<T>,
+    options: { mode: "longest"; padding?: Pad },
+  ): Generator<ZipKeyedLongest<T, Pad>>;
+  <T extends object>(
+    iterables: ZipSyncRecord<T>,
+    options?: { mode?: "shortest" | "strict"; padding?: object },
+  ): Generator<T>;
+  <T extends object>(
+    iterables: ZipSyncRecord<T>,
+    options?: { mode?: ZipMode; padding?: object },
+  ): Generator<Record<keyof T, unknown>>;
+}
+
+/** The call signatures of {@link zipKeyedAsync}. */
+export interface ZipKeyedAsync {
+  <T extends object, Pad extends { [K in keyof T]?: unknown } = {}>(
+    iterables: ZipAsyncRecord<T>,
+    options: { mode: "longest"; padding?: Pad },
+  ): AsyncGenerator<ZipKeyedLongest<T, Pad>>;
+  <T extends object>(
+    iterables: ZipAsyncRecord<T>,
+    options?: { mode?: "shortest" | "strict"; padding?: object },
+  ): AsyncGenerator<T>;
+  <T extends object>(
+    iterables: ZipAsyncRecord<T>,
+    options?: { mode?: ZipMode; padding?: object },
+  ): AsyncGenerator<Record<keyof T, unknown>>;
+}
+
+/**
+ * Zips synchronous iterables, shaped like the native `Iterator.zip(iterables, options)`.
+ *
+ * ```js
+ * [...zipSync([[1, 2, 3], ["a", "b", "c"]])];                          // [[1,'a'],[2,'b'],[3,'c']]
+ * [...zipSync([[1, 2, 3], ["a"]], { mode: "longest", padding: [0, "-"] })]; // [[1,'a'],[2,'-'],[3,'-']]
+ * ```
+ *
+ * With `mode: "shortest"` (the default) the zip ends when any input ends and
+ * closes the others. With `"longest"` it goes on until every input has ended;
+ * the `padding` iterable gives one value per input by position (a missing
+ * value is `undefined`), and an input that ended is not closed. With
+ * `"strict"` it throws a `TypeError`, after closing the rest, when the inputs
+ * have different lengths. No inputs gives an empty zip. An input that throws
+ * is not closed again; every other input is closed once, as it is when the
+ * consumer exits early. An iterator passed twice is advanced once per
+ * position, alternately, and gets `return()` once per position (twice) when the
+ * zip closes it, as the native `Iterator.zip` does; `roundRobin` and
+ * `interleave` close such an iterator once.
+ *
+ * The old positional call `zipSync(a, b)` throws a `TypeError` naming the new form;
+ * the old one-argument call `zipSync(x)` is silently read as the new form when `x` is an
+ * iterable of iterables (see the readme).
  * @kind function
  * @name zipSync
- * @param iteratorList iterators
- * @returns an iterator who's members are the members of the given iterators zipped sequencially
+ * @param iterables an iterable of iterables
+ * @param options `{ mode, padding }`
+ * @returns an iterator of arrays, one value from each input
  */
-export const zipSync = function* <T>(...iteratorList: Array<Iterable<T>>): Generator<T[]> {
-  const entries = iteratorList.map((iterator) => ({ it: iterator[Symbol.iterator](), done: false }));
+export const zipSync = ((...args: unknown[]) => {
+  const { inputs, mode, padding } = zipPrepare("zipSync", args, false);
+  return zipRunSync(inputs as Iterable<unknown>[], mode, padding, zipSelf);
+}) as ZipSync;
+
+/**
+ * Zips asynchronous iterables (dual of {@link zipSync}); inputs may be async
+ * or sync iterables. Pulls the next value from every open input in parallel
+ * each round. Takes no `{ signal }`; wrap it in `abortable` to cancel.
+ * @kind function
+ * @name zipAsync
+ * @param iterables an iterable of (async or sync) iterables
+ * @param options `{ mode, padding }`
+ * @returns an async iterator of arrays, one value from each input
+ */
+export const zipAsync = ((...args: unknown[]) => {
+  const { inputs, mode, padding } = zipPrepare("zipAsync", args, true);
+  return zipRunAsync(inputs as Array<AsyncIterable<unknown> | Iterable<unknown>>, mode, padding, zipSelf);
+}) as ZipAsync;
+
+/**
+ * Like {@link zipSync}, for an object of iterables: yields objects with the same keys
+ * (null-prototype objects, as the native `Iterator.zipKeyed` makes). Own enumerable keys
+ * whose value is not `undefined` take part; `padding` is an object keyed the same way.
+ * @kind function
+ * @name zipKeyedSync
+ */
+export const zipKeyedSync = ((...args: unknown[]) => {
+  const { keys, inputs, mode, padding } = zipPrepareKeyed("zipKeyedSync", args, false);
+  return zipRunSync(inputs as Iterable<unknown>[], mode, padding, (values) => zipRecord(keys, values));
+}) as ZipKeyedSync;
+
+/**
+ * Asynchronous dual of {@link zipKeyedSync}.
+ * @kind function
+ * @name zipKeyedAsync
+ */
+export const zipKeyedAsync = ((...args: unknown[]) => {
+  const { keys, inputs, mode, padding } = zipPrepareKeyed("zipKeyedAsync", args, true);
+  return zipRunAsync(inputs as Array<AsyncIterable<unknown> | Iterable<unknown>>, mode, padding, (values) =>
+    zipRecord(keys, values),
+  );
+}) as ZipKeyedAsync;
+
+const zipSelf = (values: unknown[]): unknown[] => values;
+
+const zipRecord = (keys: PropertyKey[], values: unknown[]): object => {
+  const record = Object.create(null);
+  for (let i = 0; i < keys.length; i++) record[keys[i]!] = values[i];
+  return record;
+};
+
+const zipIsObject = (value: unknown): value is Record<PropertyKey, unknown> =>
+  (typeof value === "object" && value !== null) || typeof value === "function";
+
+const zipIsIterable = (value: unknown, allowAsync: boolean): boolean =>
+  (zipIsObject(value) || typeof value === "string") &&
+  (typeof (value as Iterable<unknown>)[Symbol.iterator] === "function" ||
+    (allowAsync && typeof (value as unknown as AsyncIterable<unknown>)[Symbol.asyncIterator] === "function"));
+
+const zipOldForm = (name: string, why: string): TypeError =>
+  new TypeError(
+    `${name}: ${why}. ${name} takes one iterable of iterables and an optional options object, as in ${name}([a, b]) ` +
+      `or ${name}([a, b], { mode: "longest", padding: [0, 0] }); the positional form ${name}(a, b) was removed.`,
+  );
+
+/** Validate `{ mode, padding }`; the padding is returned unread. */
+const zipOptions = (name: string, options: unknown): { mode: ZipMode; padding: unknown } => {
+  if (options === undefined) return { mode: "shortest", padding: undefined };
+  if (!zipIsObject(options)) throw new TypeError(`${name}: options must be an object`);
+  const mode = options.mode === undefined ? "shortest" : options.mode;
+  if (mode !== "shortest" && mode !== "longest" && mode !== "strict") {
+    throw new TypeError(`${name}: mode must be "shortest", "longest" or "strict", not ${String(mode)}`);
+  }
+  return { mode, padding: mode === "longest" ? options.padding : undefined };
+};
+
+/** Up to `count` padding values from an iterable (closing it if it has more); missing values are undefined. */
+const zipPaddingList = (name: string, padding: unknown, count: number): unknown[] => {
+  const list: unknown[] = [];
+  if (padding === undefined) {
+    for (let i = 0; i < count; i++) list.push(undefined);
+    return list;
+  }
+  if (!zipIsIterable(padding, false)) throw new TypeError(`${name}: padding must be an iterable`);
+  const it = (padding as Iterable<unknown>)[Symbol.iterator]();
+  let exhausted = false;
+  for (let i = 0; i < count; i++) {
+    if (!exhausted) {
+      const step = it.next();
+      if (step.done) exhausted = true;
+      else list.push(step.value);
+    }
+    if (exhausted) list.push(undefined);
+  }
+  if (!exhausted) it.return?.();
+  return list;
+};
+
+const zipPrepare = (name: "zipSync" | "zipAsync", args: unknown[], allowAsync: boolean) => {
+  const [iterables, options] = args;
+  if (args.length > 2) throw zipOldForm(name, `got ${args.length} arguments`);
+  if (!zipIsObject(iterables) || !zipIsIterable(iterables, false)) {
+    throw zipOldForm(name, "the first argument is not an iterable of iterables");
+  }
+  if (zipIsIterable(options, true)) throw zipOldForm(name, "the second argument is an iterable, not an options object");
+  const { mode, padding } = zipOptions(name, options);
+  const inputs = [...(iterables as unknown as Iterable<unknown>)];
+  for (const input of inputs) {
+    if (!zipIsIterable(input, allowAsync)) {
+      throw zipOldForm(name, "an element of the first argument is not an iterable");
+    }
+  }
+  return { inputs, mode, padding: mode === "longest" ? zipPaddingList(name, padding, inputs.length) : [] };
+};
+
+const zipPrepareKeyed = (name: "zipKeyedSync" | "zipKeyedAsync", args: unknown[], allowAsync: boolean) => {
+  const [record, options] = args;
+  if (!zipIsObject(record)) throw new TypeError(`${name}: the first argument must be an object of iterables`);
+  const { mode, padding } = zipOptions(name, options);
+  const keys: PropertyKey[] = [];
+  const inputs: unknown[] = [];
+  for (const key of Reflect.ownKeys(record)) {
+    if (!Object.prototype.propertyIsEnumerable.call(record, key)) continue;
+    const value = record[key];
+    if (value === undefined) continue;
+    if (!zipIsIterable(value, allowAsync)) throw new TypeError(`${name}: the value of ${String(key)} is not iterable`);
+    keys.push(key);
+    inputs.push(value);
+  }
+  if (mode !== "longest") return { keys, inputs, mode, padding: [] };
+  if (padding !== undefined && !zipIsObject(padding)) throw new TypeError(`${name}: padding must be an object`);
+  return {
+    keys,
+    inputs,
+    mode,
+    padding: keys.map((key) => (padding === undefined ? undefined : (padding as Record<PropertyKey, unknown>)[key])),
+  };
+};
+
+const zipLengthMismatch = (): TypeError => new TypeError("zip: the inputs have different lengths (mode: strict)");
+
+function* zipRunSync(
+  inputs: Iterable<unknown>[],
+  mode: ZipMode,
+  padding: unknown[],
+  finish: (values: unknown[]) => unknown,
+): Generator<unknown> {
+  const entries: Array<{ it: Iterator<unknown>; done: boolean }> = [];
   try {
-    outer: while (true) {
-      const result: T[] = [];
-      for (const entry of entries) {
-        let step: IteratorResult<T>;
+    for (const input of inputs) entries.push({ it: input[Symbol.iterator](), done: false });
+    if (entries.length === 0) return;
+    while (true) {
+      const values: unknown[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]!;
+        if (entry.done) {
+          values.push(padding[i]); // longest mode only: this input has ended
+          continue;
+        }
+        let step: IteratorResult<unknown>;
         try {
           step = entry.it.next();
         } catch (error) {
           entry.done = true; // an iterator that threw is not closed again
           throw error;
         }
-        if (step.done) {
-          entry.done = true;
-          break outer;
+        if (!step.done) {
+          values.push(step.value);
+          continue;
         }
-        result.push(step.value);
+        entry.done = true;
+        if (mode === "shortest") return;
+        if (mode === "strict") {
+          if (i !== 0) throw zipLengthMismatch();
+          for (let k = 1; k < entries.length; k++) {
+            const other = entries[k]!;
+            let next: IteratorResult<unknown>;
+            try {
+              next = other.it.next();
+            } catch (error) {
+              other.done = true;
+              throw error;
+            }
+            if (!next.done) throw zipLengthMismatch();
+            other.done = true;
+          }
+          return;
+        }
+        if (entries.every((e) => e.done)) return;
+        values.push(padding[i]);
       }
-      yield result;
+      yield finish(values);
     }
   } finally {
-    // Close every input that has not ended -- when the shortest input ends,
-    // when an input throws, and when the consumer exits early.
+    // Close every input that has not ended: when the zip ends early, when a
+    // strict zip finds unequal lengths, when an input throws, and when the
+    // consumer exits early.
     closeAllSync(entries);
   }
-};
+}
 
-/**
- * Zips asynchronous iterators (dual of zipSync).
- * Pulls the next value from every input in parallel each round (rather than
- * sequentially awaiting one at a time), stopping as soon as any input is
- * exhausted -- matching zipSync's stop-at-shortest semantics.
- * @kind function
- * @name zipAsync
- * @param iteratorList (async or sync) iterators
- * @returns an async iterator who's members are the members of the given iterators zipped sequencially
- */
-export const zipAsync = async function* <T>(
-  ...iteratorList: Array<AsyncIterable<T> | Iterable<T>>
-): AsyncGenerator<T[]> {
-  const entries = iteratorList.map((iterator) => entryOf(iterator));
+async function* zipRunAsync(
+  inputs: Array<AsyncIterable<unknown> | Iterable<unknown>>,
+  mode: ZipMode,
+  padding: unknown[],
+  finish: (values: unknown[]) => unknown,
+): AsyncGenerator<unknown> {
+  const entries: Array<ReturnType<typeof entryOf<unknown>>> = [];
   try {
+    for (const input of inputs) entries.push(entryOf(input));
+    if (entries.length === 0) return;
     while (true) {
-      const results = await Promise.all(entries.map((entry) => pull(entry)));
-      if (results.some(({ done }) => done)) {
-        break;
+      // Pull every open input in parallel; an input that has ended is not pulled again.
+      const results = await Promise.all(entries.map((entry) => (entry.done ? undefined : pull(entry))));
+      const ended = results.filter((result) => result?.done).length;
+      if (mode === "shortest" && ended > 0) return;
+      if (mode === "strict" && ended > 0) {
+        if (ended === entries.length) return;
+        throw zipLengthMismatch();
       }
-      yield results.map(({ value }) => value as T);
+      if (mode === "longest" && entries.every((entry) => entry.done)) return;
+      yield finish(results.map((result, i) => (result && !result.done ? result.value : padding[i])));
     }
   } finally {
-    // Close every input that has not ended -- when the shortest input ends,
-    // when an input rejects, and when the consumer exits early.
+    // Close every input that has not ended, on every way out (see zipRunSync).
     await closeAll(entries);
   }
-};
+}
 
 /**
  * "run" iterator as a program

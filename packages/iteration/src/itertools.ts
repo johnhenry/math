@@ -19,7 +19,6 @@
  * Python's itertools module and the documented design divergences.
  */
 
-import { closeAll, closeAllSync, entryOf, pull } from "./internal.ts";
 import { concatAsync, concatSync, zipAsync, zipSync } from "./iterator-tools.ts";
 
 /**
@@ -90,8 +89,8 @@ export async function* dropWhileAsync<T>(
  * @name compressSync
  */
 export function* compressSync<T>(iterable: Iterable<T>, selectors: Iterable<unknown>): Generator<T> {
-  for (const [item, keep] of zipSync<unknown>(iterable, selectors)) {
-    if (keep) yield item as T;
+  for (const [item, keep] of zipSync<[T, unknown]>([iterable, selectors])) {
+    if (keep) yield item;
   }
 }
 
@@ -104,8 +103,8 @@ export async function* compressAsync<T>(
   iterable: AsyncIterable<T> | Iterable<T>,
   selectors: AsyncIterable<unknown> | Iterable<unknown>,
 ): AsyncGenerator<T> {
-  for await (const [item, keep] of zipAsync<unknown>(iterable, selectors)) {
-    if (keep) yield item as T;
+  for await (const [item, keep] of zipAsync<[T, unknown]>([iterable, selectors])) {
+    if (keep) yield item;
   }
 }
 
@@ -412,65 +411,37 @@ export async function* starmapAsync<Args extends unknown[], R>(
 
 /**
  * Zip iterators, continuing to the longest one and filling exhausted
- * ones with `fillValue`. Complement to the strict, stop-at-shortest
- * zipSync/zipAsync. Mirrors Python's itertools.zip_longest.
+ * ones with `fillValue`. Mirrors Python's itertools.zip_longest.
+ * @deprecated Use `zipSync(iterables, { mode: "longest", padding })`, which also takes a
+ * different padding value for each input. This is a thin wrapper over it; with no inputs
+ * it is empty.
  * @kind function
  * @name zipLongestSync
  * @param fillValue value used once an input is exhausted
  * @param iteratorList iterables to zip
  */
-export function* zipLongestSync<T, F>(fillValue: F, ...iteratorList: Array<Iterable<T>>): Generator<Array<T | F>> {
-  const entries = iteratorList.map((iterator) => ({ it: iterator[Symbol.iterator](), done: false }));
-  try {
-    while (true) {
-      const result: Array<T | F> = [];
-      let anyNotDone = false;
-      for (const entry of entries) {
-        let step: IteratorResult<T>;
-        try {
-          step = entry.it.next();
-        } catch (error) {
-          entry.done = true; // an iterator that threw is not closed again
-          throw error;
-        }
-        if (step.done) {
-          entry.done = true;
-          result.push(fillValue);
-        } else {
-          anyNotDone = true;
-          result.push(step.value);
-        }
-      }
-      if (!anyNotDone) return;
-      yield result;
-    }
-  } finally {
-    // Close every input that has not ended, on an error or an early exit.
-    closeAllSync(entries);
-  }
+export function zipLongestSync<T, F>(fillValue: F, ...iteratorList: Array<Iterable<T>>): Generator<Array<T | F>> {
+  return zipSync(iteratorList, {
+    mode: "longest",
+    padding: iteratorList.map(() => fillValue),
+  }) as unknown as Generator<Array<T | F>>;
 }
 
 /**
  * Asynchronous dual of zipLongestSync. Pulls the next value from every
  * input in parallel each round, like zipAsync.
+ * @deprecated Use `zipAsync(iterables, { mode: "longest", padding })`.
  * @kind function
  * @name zipLongestAsync
  */
-export async function* zipLongestAsync<T, F>(
+export function zipLongestAsync<T, F>(
   fillValue: F,
   ...iteratorList: Array<AsyncIterable<T> | Iterable<T>>
 ): AsyncGenerator<Array<T | F>> {
-  const entries = iteratorList.map((iterator) => entryOf(iterator));
-  try {
-    while (true) {
-      const results = await Promise.all(entries.map((entry) => pull(entry)));
-      if (results.every(({ done }) => done)) return;
-      yield results.map(({ value, done }) => (done ? fillValue : (value as T)));
-    }
-  } finally {
-    // Close every input that has not ended, on an error or an early exit.
-    await closeAll(entries);
-  }
+  return zipAsync(iteratorList, {
+    mode: "longest",
+    padding: iteratorList.map(() => fillValue),
+  }) as unknown as AsyncGenerator<Array<T | F>>;
 }
 
 /**
