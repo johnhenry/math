@@ -37,7 +37,11 @@ const agree = async (ts: any[], input: number[], expected: unknown[], label: str
   const asyncSource = (async function* () {
     yield* input;
   })();
-  assert.deepEqual(await collect(transduceAsync(...ts)(asyncSource)), expected, `${label}: transduceAsync (async source)`);
+  assert.deepEqual(
+    await collect(transduceAsync(...ts)(asyncSource)),
+    expected,
+    `${label}: transduceAsync (async source)`,
+  );
   assert.deepEqual(push(transducePush(...ts), input), expected, `${label}: transducePush`);
 };
 
@@ -60,7 +64,10 @@ const refWindow = <T>(xs: T[], n: number, every: number) => {
 const refScan = <T, A>(xs: T[], f: (a: A, x: T) => A, init: A) => {
   const out: A[] = [];
   let a = init;
-  for (const x of xs) out.push((a = f(a, x)));
+  for (const x of xs) {
+    a = f(a, x);
+    out.push(a);
+  }
   return out;
 };
 const chunks = <T>(xs: T[], n: number) => {
@@ -99,7 +106,12 @@ describe("each new transducer against an array reference (seeded random input)",
       await agree([map(fn), cat], xs, expected, `cat seed ${seed}`);
       // any iterable, not just arrays
       await agree([flatMap((x: number) => new Set([x, x]))], xs, xs, `flatMap(Set) seed ${seed}`);
-      await agree([flatMap((x: number) => String(x))], xs, xs.flatMap((x) => [...String(x)]), `strings seed ${seed}`);
+      await agree(
+        [flatMap((x: number) => String(x))],
+        xs,
+        xs.flatMap((x) => [...String(x)]),
+        `strings seed ${seed}`,
+      );
     }
   });
 
@@ -119,7 +131,11 @@ describe("each new transducer against an array reference (seeded random input)",
       await agree([distinct()], xs, [...new Set(xs)], `seed ${seed}`);
       const key = (x: number) => x % 3;
       const seen = new Set<number>();
-      const byKey = xs.filter((x) => (seen.has(key(x)) ? false : (seen.add(key(x)), true)));
+      const byKey = xs.filter((x) => {
+        if (seen.has(key(x))) return false;
+        seen.add(key(x));
+        return true;
+      });
       await agree([distinct(key)], xs, byKey, `seed ${seed} keyed`);
     }
   });
@@ -127,9 +143,24 @@ describe("each new transducer against an array reference (seeded random input)",
   test("enumerate", async () => {
     for (const seed of SEEDS) {
       const xs = randomInput(seed, 30, 50);
-      await agree([enumerate()], xs, xs.map((x, i) => [i, x]), `seed ${seed}`);
-      await agree([enumerate(5)], xs, xs.map((x, i) => [i + 5, x]), `seed ${seed} start 5`);
-      await agree([enumerate(-2)], xs, xs.map((x, i) => [i - 2, x]), `seed ${seed} start -2`);
+      await agree(
+        [enumerate()],
+        xs,
+        xs.map((x, i) => [i, x]),
+        `seed ${seed}`,
+      );
+      await agree(
+        [enumerate(5)],
+        xs,
+        xs.map((x, i) => [i + 5, x]),
+        `seed ${seed} start 5`,
+      );
+      await agree(
+        [enumerate(-2)],
+        xs,
+        xs.map((x, i) => [i - 2, x]),
+        `seed ${seed} start -2`,
+      );
     }
   });
 
@@ -140,7 +171,11 @@ describe("each new transducer against an array reference (seeded random input)",
       await agree([scan(f, 7)], xs, refScan(xs, f, 7), `seed ${seed}`);
       assert.deepEqual([...transduceSync(scan(f, 7))(xs)], [...transduceSync(accumulate(f, 7))(xs)]);
     }
-    assert.deepEqual([...transduceSync(scan((a: number, x: number) => a + x, 100))([])], [], "empty input emits nothing");
+    assert.deepEqual(
+      [...transduceSync(scan((a: number, x: number) => a + x, 100))([])],
+      [],
+      "empty input emits nothing",
+    );
     assert.deepEqual([...transduceSync(scan((a: number, x: number) => a + x, 0))([1, 2, 3])], [1, 3, 6]);
   });
 
@@ -175,10 +210,26 @@ describe("takeWhile halts without pulling past the failing item", () => {
 
   test("takeWhile(always) then take(3) pulls exactly 3; take(2) then takeWhile", () => {
     const s = closable();
-    assert.deepEqual([...transduceSync(takeWhile(() => true), take(3))(s)], [0, 1, 2]);
+    assert.deepEqual(
+      [
+        ...transduceSync(
+          takeWhile(() => true),
+          take(3),
+        )(s),
+      ],
+      [0, 1, 2],
+    );
     assert.equal(s.pulled, 3);
     const t = closable();
-    assert.deepEqual([...transduceSync(take(2), takeWhile(() => true))(t)], [0, 1]);
+    assert.deepEqual(
+      [
+        ...transduceSync(
+          take(2),
+          takeWhile(() => true),
+        )(t),
+      ],
+      [0, 1],
+    );
     assert.equal(t.pulled, 2);
   });
 
@@ -235,14 +286,33 @@ describe("dropWhile", () => {
 describe("flatMap", () => {
   test("flatMap then take stops mid-output and closes the inner iterable and the source", async () => {
     const s = closable();
-    assert.deepEqual([...transduceSync(flatMap((x: number) => [x, x]), take(3))(s)], [0, 0, 1]);
+    assert.deepEqual(
+      [
+        ...transduceSync(
+          flatMap((x: number) => [x, x]),
+          take(3),
+        )(s),
+      ],
+      [0, 0, 1],
+    );
     assert.equal(s.pulled, 2);
     assert.equal(s.closed, 1);
     const a = closableAsync();
-    assert.deepEqual(await collect(transduceAsync(flatMap((x: number) => [x, x]), take(3))(a)), [0, 0, 1]);
+    assert.deepEqual(
+      await collect(
+        transduceAsync(
+          flatMap((x: number) => [x, x]),
+          take(3),
+        )(a),
+      ),
+      [0, 0, 1],
+    );
     assert.equal(a.pulled, 2);
     assert.equal(a.closed, 1);
-    const pipe = transducePush(flatMap((x: number) => [x, x]), take(3));
+    const pipe = transducePush(
+      flatMap((x: number) => [x, x]),
+      take(3),
+    );
     assert.deepEqual(pipe.step(0), [0, 0]);
     assert.deepEqual(pipe.step(1), [1]);
     assert.equal(pipe.halted, true);
@@ -262,12 +332,23 @@ describe("flatMap", () => {
       }
     }
     const s = closable();
-    assert.deepEqual([...transduceSync(flatMap(() => endless()), take(1))(s)], [0]);
+    assert.deepEqual(
+      [
+        ...transduceSync(
+          flatMap(() => endless()),
+          take(1),
+        )(s),
+      ],
+      [0],
+    );
     assert.equal(s.pulled, 1);
     assert.equal(s.closed, 1);
     assert.equal(innerPulled, 1, "the inner iterable is read once");
     assert.equal(innerClosed, 1, "and closed");
-    const pipe = transducePush(flatMap(() => endless()), take(1));
+    const pipe = transducePush(
+      flatMap(() => endless()),
+      take(1),
+    );
     assert.deepEqual(pipe.step(7), [0]);
     assert.equal(pipe.halted, true);
   });
@@ -292,7 +373,11 @@ describe("flatMap", () => {
     let calls = 0;
     const big = () => {
       calls++;
-      return { *[Symbol.iterator]() { for (let i = 0; i < N; i++) yield i; } };
+      return {
+        *[Symbol.iterator]() {
+          for (let i = 0; i < N; i++) yield i;
+        },
+      };
     };
     const started = Date.now();
     let count = 0;
@@ -306,7 +391,15 @@ describe("flatMap", () => {
     assert.equal(calls, 1, "fn runs once per input item");
     assert.equal((await collect(transduceAsync(flatMap(big))([0]))).length, N);
     assert.equal(transducePush(flatMap(big)).step(0).length, N);
-    assert.equal([...transduceSync(flatMap(big), map((x: number) => x + 1))([0, 1])].length, 2 * N);
+    assert.equal(
+      [
+        ...transduceSync(
+          flatMap(big),
+          map((x: number) => x + 1),
+        )([0, 1]),
+      ].length,
+      2 * N,
+    );
     assert.ok(Date.now() - started < 10_000, "generous bound: a quadratic buffer would take minutes");
   });
 
@@ -332,15 +425,21 @@ describe("window", () => {
     assert.deepEqual([...transduceSync(window(3))([])], []);
   });
   test("every larger than n skips items; every = n is non-overlapping", () => {
-    assert.deepEqual([...transduceSync(window(2, 3))([1, 2, 3, 4, 5, 6, 7, 8])], [
-      [1, 2],
-      [4, 5],
-      [7, 8],
-    ]);
-    assert.deepEqual([...transduceSync(window(2, 2))([1, 2, 3, 4, 5])], [
-      [1, 2],
-      [3, 4],
-    ]);
+    assert.deepEqual(
+      [...transduceSync(window(2, 3))([1, 2, 3, 4, 5, 6, 7, 8])],
+      [
+        [1, 2],
+        [4, 5],
+        [7, 8],
+      ],
+    );
+    assert.deepEqual(
+      [...transduceSync(window(2, 2))([1, 2, 3, 4, 5])],
+      [
+        [1, 2],
+        [3, 4],
+      ],
+    );
   });
   test("window(1) wraps each item; window then take(1) pulls n", () => {
     assert.deepEqual([...transduceSync(window(1))([1, 2])], [[1], [2]]);
@@ -353,7 +452,10 @@ describe("window", () => {
     pipe.step("a");
     pipe.step("b");
     assert.deepEqual(pipe.held(), ["a", "b"]);
-    assert.equal(pipe.drop((x) => x === "a"), 1);
+    assert.equal(
+      pipe.drop((x) => x === "a"),
+      1,
+    );
     assert.deepEqual(pipe.held(), ["b"]);
     assert.deepEqual(pipe.step("c"), []);
     assert.deepEqual(pipe.step("d"), [["b", "c", "d"]]);
@@ -378,34 +480,48 @@ describe("distinct", () => {
     assert.deepEqual([...transduceSync(lib.transducers.dedupe())([1, 1, 2, 1])], [1, 2, 1]);
   });
   test("keyFn picks the key; the first item with a key wins", () => {
-    assert.deepEqual([...transduceSync(distinct((s: string) => s.length))(["a", "bb", "c", "dd", "eee"])], [
-      "a",
-      "bb",
-      "eee",
-    ]);
+    assert.deepEqual(
+      [...transduceSync(distinct((s: string) => s.length))(["a", "bb", "c", "dd", "eee"])],
+      ["a", "bb", "eee"],
+    );
   });
   test("held() lists the remembered keys and drop() forgets them", () => {
     const pipe = transducePush(distinct());
     pipe.step(1);
     pipe.step(2);
     assert.deepEqual(pipe.held(), [1, 2]);
-    assert.equal(pipe.drop((x) => x === 1), 1);
+    assert.equal(
+      pipe.drop((x) => x === 1),
+      1,
+    );
     assert.deepEqual(pipe.step(1), [1], "a forgotten key passes again");
     assert.deepEqual(pipe.step(2), []);
   });
   test("distinct then take(2) stops after the second distinct item", () => {
     const s = closable();
-    assert.deepEqual([...transduceSync(map((x: number) => x % 2), distinct(), take(2))(s)], [0, 1]);
+    assert.deepEqual(
+      [
+        ...transduceSync(
+          map((x: number) => x % 2),
+          distinct(),
+          take(2),
+        )(s),
+      ],
+      [0, 1],
+    );
     assert.equal(s.pulled, 2);
   });
 });
 
 describe("enumerate and scan", () => {
   test("enumerate emits [index, item]", () => {
-    assert.deepEqual([...transduceSync(enumerate())(["a", "b"])], [
-      [0, "a"],
-      [1, "b"],
-    ]);
+    assert.deepEqual(
+      [...transduceSync(enumerate())(["a", "b"])],
+      [
+        [0, "a"],
+        [1, "b"],
+      ],
+    );
   });
   test("enumerate: start must be an integer", () => {
     for (const v of [1.5, Number.NaN, Number.POSITIVE_INFINITY, "1", 1n, null]) {
@@ -420,7 +536,10 @@ describe("enumerate and scan", () => {
     const pipe = transducePush(scan((a: number, x: number) => a + x, 10));
     pipe.step(1);
     assert.deepEqual(pipe.held(), [11]);
-    assert.equal(pipe.drop((x) => x === 11), 1);
+    assert.equal(
+      pipe.drop((x) => x === 11),
+      1,
+    );
     assert.deepEqual(pipe.step(2), [12], "starts again from the seed");
   });
 });
@@ -454,7 +573,11 @@ describe("fromTransducer", () => {
     const expected = [...transduceSync(t)(input)];
     assert.deepEqual([...sync(input)], expected);
     assert.deepEqual(await collect(async(input)), expected, "sync iterable");
-    assert.deepEqual(await collect(async(closableAsync(4) as AsyncIterable<number>)), [[0, 1], [1, 2], [2, 3]]);
+    assert.deepEqual(await collect(async(closableAsync(4) as AsyncIterable<number>)), [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+    ]);
     assert.deepEqual([...sync(input)], expected, "reusable: state is per call");
   });
   test("closes the source, and takes the signal option", async () => {

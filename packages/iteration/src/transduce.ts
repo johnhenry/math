@@ -287,3 +287,30 @@ export function transducePush(...functions: Array<Transducer<any, any>>): PushTr
     },
   };
 }
+
+/**
+ * Turn one transducer into ready-made iterable functions, so a single
+ * implementation of a stateful operator serves sync and async callers and the
+ * driver owns closing and pull counts. `sync(xs)` is `transduceSync(t)(xs)` and
+ * `async(xs, options)` is `transduceAsync(t)(xs, options)`; the async one
+ * takes sync or async iterables. State is fresh for every call.
+ * @kind function
+ * @name fromTransducer
+ * @param transducer the transducer to wrap
+ * @returns `{ sync, async }`
+ * @example
+ * ```javascript
+ * import { fromTransducer, transducers } from '@johnhenry/iteration';
+ * const { sync: windowedSync, async: windowedAsync } = fromTransducer(transducers.window(2));
+ * [...windowedSync([1, 2, 3])]; // [[1, 2], [2, 3]]
+ * ```
+ */
+export const fromTransducer = <A, B>(
+  transducer: Transducer<A, B>,
+): {
+  sync: (itemCollection: Iterable<A>) => Generator<B>;
+  async: (itemCollection: AsyncIterable<A> | Iterable<A>, options?: SignalOptions) => AsyncGenerator<B>;
+} => ({
+  sync: (itemCollection) => transduceSync(transducer)(itemCollection),
+  async: (itemCollection, options) => transduceAsync(transducer)(itemCollection, options),
+});
