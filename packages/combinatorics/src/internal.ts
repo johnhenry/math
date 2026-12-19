@@ -1,12 +1,30 @@
 /** Shared helpers. Not exported from the package. */
 
-/** True when `r` is a `number`, an integer and `>= 0` (`-0` included). Everything else is "invalid r". */
+/** The longest tuple an array can hold. An `r` above it cannot be materialized. */
+export const MAX_R = 2 ** 32 - 1;
+
+/**
+ * True when `r` is a `number`, an integer, `>= 0` (`-0` included) and at most
+ * {@link MAX_R}. Everything else is "invalid r" and yields nothing. The upper
+ * bound is a practical limit: a tuple longer than an array can be cannot exist.
+ */
 export function validR(r: unknown): r is number {
-  return typeof r === "number" && Number.isInteger(r) && r >= 0;
+  return typeof r === "number" && Number.isInteger(r) && r >= 0 && r <= MAX_R;
 }
 
-/** Drain an iterable into a fresh array. Throws whatever the iterable throws. */
+/** True when `input` has a callable `[Symbol.iterator]` (strings included; numbers and array-likes are not). */
+export function isIterable(input: unknown): input is Iterable<unknown> {
+  return input != null && typeof (input as { [Symbol.iterator]?: unknown })[Symbol.iterator] === "function";
+}
+
+/** Throw a `TypeError` unless `input` is iterable. The one check every input goes through. */
+export function assertIterable(input: unknown, what = "input"): void {
+  if (!isIterable(input)) throw new TypeError(`${what} must be iterable`);
+}
+
+/** Drain an iterable into a fresh array. Throws a `TypeError` for a non-iterable, else whatever the iterable throws. */
 export function toPool<T>(input: Iterable<T>): T[] {
+  assertIterable(input);
   return Array.from(input);
 }
 
@@ -17,6 +35,7 @@ export function toPool<T>(input: Iterable<T>): T[] {
  * drained left to right, in order of first appearance.
  */
 export function bufferByIdentity<T>(inputs: ReadonlyArray<Iterable<T>>): T[][] {
+  for (let i = 0; i < inputs.length; i++) assertIterable(inputs[i], `product input ${i}`);
   const seen = new Map<Iterable<T>, T[]>();
   const pools: T[][] = [];
   for (const input of inputs) {

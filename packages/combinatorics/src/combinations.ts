@@ -5,8 +5,9 @@ import { toPool, validR } from "./internal.ts";
  * (`itertools.combinations`): positions are chosen, so equal values at different
  * positions are distinct.
  *
- * - An invalid `r` yields NOTHING: anything that is not a `number`, an integer and
- *   `>= 0` (`-1`, `1.5`, `NaN`, `Infinity`, `undefined`, `"2"`, `2n`; `-0` is 0).
+ * - An invalid `r` yields NOTHING: anything that is not a `number`, an integer,
+ *   `>= 0` (`-1`, `1.5`, `NaN`, `Infinity`, `undefined`, `"2"`, `2n`; `-0` is 0). `r` above `2**32 - 1` (the longest array) is
+ *   the same: a practical limit, answered with an empty sequence, not a throw.
  *   It never throws and never loops. This deliberately differs from Python, which
  *   raises for a negative `r`, and from `Combinatorics.binomial(3, 1.5)` in
  *   `@johnhenry/math`, which throws a `RangeError`: an enumerator answers "none"

@@ -7,7 +7,8 @@ import { toPool, validR } from "./internal.ts";
  *
  * - `r` defaults to the input length (`undefined` and `null` mean that).
  * - An invalid `r` yields NOTHING: anything that is not a `number`, an integer
- *   and `>= 0` (`-1`, `1.5`, `NaN`, `Infinity`, `"2"`, `2n`; `-0` is 0). It never
+ *   and `>= 0` (`-1`, `1.5`, `NaN`, `Infinity`, `"2"`, `2n`; `-0` is 0). `r` above `2**32 - 1` (the longest array) is
+ *   the same: a practical limit, answered with an empty sequence, not a throw. It never
  *   throws and never loops. This deliberately differs from Python, which raises
  *   for a negative `r`, and from `Combinatorics.binomial(3, 1.5)` in
  *   `@johnhenry/math`, which throws a `RangeError`: an enumerator answers "none"
@@ -17,7 +18,7 @@ import { toPool, validR } from "./internal.ts";
  *   left open; if its iteration throws, the error propagates and nothing is yielded.
  * - Every tuple is a fresh array. Iterative, no recursion.
  */
-export function* permutations<T>(input: Iterable<T>, r?: number): Generator<T[]> {
+export function* permutations<T>(input: Iterable<T>, r?: number | null): Generator<T[]> {
   const pool = toPool(input);
   const n = pool.length;
   const size: unknown = r === undefined || r === null ? n : r;
