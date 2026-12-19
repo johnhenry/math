@@ -650,11 +650,11 @@ describe("a stage that stopped stays stopped when an upstream .complete flush ru
     };
     const p = (x: number) => x < 3 || x > 10;
     const s = closable(20);
-    assert.deepEqual([...transduceSync(copying, takeWhile(p))(s)], [1, 2]);
+    assert.deepEqual([...transduceSync(copying, takeWhile(p))(s)], [0, 1, 2]);
     assert.equal(s.closed, 1);
-    assert.ok(s.pulled <= 5, `pulled ${s.pulled}`);
+    assert.ok(s.pulled <= 5, `pulled ${s.pulled}`); // 0, 1, 2 pass; 3 fails; 4 meets the HALT
     const infinite = closable();
-    assert.deepEqual([...transduceSync(copying, takeWhile(p))(infinite)], [1, 2]);
+    assert.deepEqual([...transduceSync(copying, takeWhile(p))(infinite)], [0, 1, 2]);
     assert.ok(infinite.pulled <= 5, "halts on an infinite source");
     const pipe = transducePush(copying, takeWhile(p));
     const out: number[] = [];

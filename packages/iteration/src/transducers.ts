@@ -403,13 +403,19 @@ export const tap =
  */
 export const takeWhile =
   <In>(predicate: (item: In) => boolean): Transducer<In, In> =>
-  (conjoin) =>
-    forwardComplete(conjoin, (init, item) => {
+  (conjoin) => {
+    // Remembered, like take's count: an upstream `.complete` flush (partitionBy, group) or a
+    // step that dropped the mark can call this step again after it has stopped.
+    let done = false;
+    return forwardComplete(conjoin, (init, item) => {
+      if (done) return HALT;
       if (predicate(item)) return conjoin(init, item);
+      done = true;
       // Emit what the buffer holds, then stop (HALT would discard it).
       (init as unknown[] & { [HALT_AFTER]?: true })[HALT_AFTER] = true;
       return init;
     });
+  };
 
 /**
  * Create a transducer that drops items while `predicate` holds and passes
