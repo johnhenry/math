@@ -138,17 +138,17 @@ function* nthAll(pool: number[], r: number): Generator<number[]> {
   }
 }
 
-// ---- S2: package.json and jsr.json export the same subpaths --------------------------------
+// ---- S2: every package.json export is typed, importable, and backed by a source file ------
 
-test("package.json and jsr.json export the same subpaths, and each exists", () => {
-  const read = (name: string) => JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), "utf8"));
-  const pkg = read("package.json");
-  const jsr = read("jsr.json");
-  assert.deepStrictEqual(Object.keys(jsr.exports).sort(), Object.keys(pkg.exports).sort());
-  for (const [key, target] of Object.entries(jsr.exports as Record<string, string>)) {
-    const src = new URL(`../${target.slice(2)}`, import.meta.url);
-    assert.doesNotThrow(() => readFileSync(src), `${key} -> ${target} exists`);
-    if (key !== ".") assert.strictEqual(target, `./src/${key.slice(2)}.ts`);
+test("package.json exports each have types/import/default, and each has a source file", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const [key, entry] of Object.entries(pkg.exports as Record<string, Record<string, string>>)) {
+    assert.ok(entry.types && entry.import && entry.default, `${key} has types, import and default`);
+    const srcName = key === "." ? "index" : key.slice(2);
+    assert.doesNotThrow(
+      () => readFileSync(new URL(`../src/${srcName}.ts`, import.meta.url)),
+      `${key} has src/${srcName}.ts`,
+    );
   }
 });
 
