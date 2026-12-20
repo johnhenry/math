@@ -1,5 +1,11 @@
 # @johnhenry/combinatorics
 
+## 0.1.2
+
+### Patch Changes
+
+- 00449cc: Docs: the "Related packages" section carries the same "Argument conventions" paragraph as `@johnhenry/iteration` (sizes, indices, argument order), and the migration table notes that math counts throw while combinatorics counts return `0n`.
+
 ## 0.1.1
 
 ### Patch Changes
