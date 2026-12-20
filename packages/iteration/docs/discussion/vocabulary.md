@@ -7,7 +7,7 @@ function you mean.
 
 | Idea | Here | Elsewhere | Notes |
 |---|---|---|---|
-| **Chunk / batch**: consecutive, non-overlapping groups of `n` items; the last may be short | `chunkedSync(size, iterable)` / `chunkedAsync`; the `group(n)` transducer | Python `itertools.batched`; more-itertools `chunked`; [`@johnhenry/temporals`](https://github.com/johnhenry/temporals) `chunks` (adjacent time intervals of a given width, not item counts) | `group(n)` is **not** `groupBySync` (that is runs by key, below). A `size` that is not an integer `>= 1` throws a `RangeError` |
+| **Chunk / batch**: consecutive, non-overlapping groups of `n` items; the last may be short | `chunkedSync(iterable, size)` / `chunkedAsync`; the `group(n)` transducer | Python `itertools.batched`; more-itertools `chunked`; [`@johnhenry/temporals`](https://github.com/johnhenry/temporals) `chunks` (adjacent time intervals of a given width, not item counts) | `group(n)` is **not** `groupBySync` (that is runs by key, below). A `size` that is not an integer `>= 1` throws a `RangeError` |
 | **Window**: overlapping groups of `n` consecutive items, advancing by one | `windowedSync(iterable, n)` / `windowedAsync`; `pairwiseSync` (`n = 2`); the `window(size, every = 1)` transducer | more-itertools `windowed`; `temporals` `windows` (sliding time intervals) | Only full windows are emitted. `n` must be an integer `>= 1` |
 | **Partition (split by a test)**: two lists, the items that pass and those that do not | `partitionSync(predicate, iterable)` / `partitionAsync` | more-itertools `partition` | Eager: reads the whole source |
 | **Partition (runs by key)**: consecutive items that share a key | the `partitionBy` transducer; `groupBySync` / `groupByAsync` yield `[key, items]` | Python `itertools.groupby` | Only adjacent runs; sort first to merge equal keys |
@@ -28,4 +28,4 @@ opened, so a generator's `finally` block runs.
 
 ## Argument order
 
-The argument order is mixed: see [Argument order](./python-itertools.md#argument-order).
+The iterable comes first when the other argument is a size, count, index or key (`chunkedSync(iterable, size)`, `windowedSync(iterable, n)`); the function comes first when it transforms the elements (`scanSync(fn, init, iterable)`). See [Argument order](./python-itertools.md#argument-order).

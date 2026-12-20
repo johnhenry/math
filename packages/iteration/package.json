@@ -114,7 +114,7 @@
     "dist",
     "src",
     "readme.md",
-    "MIT-LICENSE.txt"
+    "LICENSE"
   ],
   "directories": {
     "example": "example"

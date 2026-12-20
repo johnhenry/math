@@ -41,6 +41,19 @@ Requires **Node.js 26+** (`engines.node` is `>=26.0.0`; or an equivalent Iterato
 > [`johnhenry/math`](https://github.com/johnhenry/math) monorepo, restarted at `0.0.0` under the
 > new scoped name — the version number is fresh, the code and its lineage are not.
 
+## What's new in 0.3.0
+
+See the [0.3.0 note](./docs/migration/0.3.0.md). In short:
+
+- `chunkedSync(iterable, size)` and `chunkedAsync(iterable, size)`: the iterable comes first, like `windowedSync`
+  and Python's `batched`. The 0.2.x order `chunkedSync(size, iterable)` still works and is `@deprecated`.
+- `nthSync` / `nthAsync` return the default value for any index that is not a non-negative integer (`1.5`,
+  `Infinity`, `"2"`, `null`, ...) without pulling from the source. Before, `1.5` returned the item at index 2 and
+  `Infinity` read the whole source.
+- `teeSync()` / `teeAsync()` without `num` still throw a `RangeError`, now worded "num is required: an integer >= 1".
+- The license file ships as `LICENSE` (it was `MIT-LICENSE.txt`, with an older copyright line).
+- New [Argument conventions](#argument-validation) for sizes, indices and argument order.
+
 ## What's new in 0.2.0
 
 Several breaking changes: **see the [migration note](./docs/migration/0.2.0.md)** for every one, with
@@ -755,12 +768,12 @@ does.
 Flat, non-curried building blocks mirroring functions from Python's
 [`itertools`](https://docs.python.org/3/library/itertools.html) module —
 unlike the transducer factories above, these take the iterable(s) directly
-and return a generator. Each has a sync and async form. The argument order is
-not uniform: `windowedSync(iterable, n)` and `isliceSync(iterable, ...)` take the
-iterable first, while the newer flat functions take the function or size first
-(`chunkedSync(size, iterable)`, `takeWhileSync(predicate, iterable)`). Python's
-`batched(iterable, n)` takes the iterable first, so `chunkedSync` is not in
-Python's order. See [Argument order](./docs/discussion/python-itertools.md#argument-order). See
+and return a generator. Each has a sync and async form. The argument order follows one
+rule: the iterable comes first when the other argument is a size, count, index or key
+(`windowedSync(iterable, n)`, `chunkedSync(iterable, size)`, `isliceSync(iterable, ...)`), and the
+function, predicate, separator or seed comes first when it transforms the elements
+(`takeWhileSync(predicate, iterable)`, `scanSync(fn, init, iterable)`), as in Python. See
+[Argument conventions](#argument-validation) and [Argument order](./docs/discussion/python-itertools.md#argument-order). See
 [docs/discussion/python-itertools.md](./docs/discussion/python-itertools.md)
 for the full comparison table and documented design divergences.
 
@@ -817,7 +830,7 @@ import {
   mapAsync, filterAsync, flatMapAsync,
 } from "@johnhenry/iteration";
 
-[...chunkedSync(2, [1, 2, 3, 4, 5])]; // [[1,2],[3,4],[5]]   (the last chunk may be short)
+[...chunkedSync([1, 2, 3, 4, 5], 2)]; // [[1,2],[3,4],[5]]   (the last chunk may be short)
 [...scanSync((a, x) => a + x, 0, [1, 2, 3])]; // [1, 3, 6]   (the seed is not emitted)
 [...intersperseSync(",", ["a", "b", "c"])]; // ["a", ",", "b", ",", "c"]
 [...rejectSync((x) => x % 2, [1, 2, 3, 4])]; // [2, 4]   (Python's filterfalse)
@@ -825,7 +838,9 @@ import {
 for await (const x of mapAsync(async (x, i) => x * i, asyncSource)) {}
 ```
 
-- `chunkedSync(size, iterable)` throws a `RangeError` at the call unless `size` is an integer `>= 1`.
+- `chunkedSync(iterable, size)` throws a `RangeError` at the call unless `size` is an integer `>= 1`. The
+  0.2.x order `chunkedSync(size, iterable)` still works (a numeric first argument selects it, since an iterable is
+  never a number) and is `@deprecated`; two numbers throw a `TypeError`.
   `windowedSync(iterable, n)` checks `n` the same way (it used to yield forever for `0` and nothing
   for `-1`, `1.5` or `NaN`).
 - `windowedSync`/`windowedAsync`, `countSync`/`countAsync` (and the `Big` forms), `chunked*` and
@@ -900,14 +915,23 @@ One rule for sizes, counts and bounds: an argument that is not valid throws a **
 before the first item is pulled (not at the first `next()`, and never by silently yielding nothing, the wrong
 number of items, or forever).
 
+**Argument conventions.** The same three rules hold in `@johnhenry/iteration` and `@johnhenry/combinatorics`.
+
+1. **Sizes and counts** (`take`, `drop`, `group`, `windowedSync`'s `n`, `chunkedSync`'s `size`, `isliceSync`'s bounds, `repeatSync`'s `times`, `teeSync`'s `num`, `rangeSync`'s `step`, `countSync`'s `inc`): an invalid one makes iteration throw a `RangeError` at the call. In combinatorics, `r` is a size, and an invalid `r` yields nothing (or `0n` from a count).
+2. **Indices** (`nthSync` / `nthAsync` in iteration, the `nth*` functions in combinatorics): never an error. An invalid, non-integer, negative (there is no negative indexing) or out-of-range index means "not found": iteration returns the default value (`undefined` unless you pass one), combinatorics returns `undefined`.
+3. **Argument order**: the iterable comes first when the other argument is a size, count, index or key (`isliceSync`, `windowedSync`, `chunkedSync`, `groupBySync`, `nthSync`, `enumerateSync`, `uniqueSync`, every combinatorics function); the function, predicate, separator or seed comes first when it transforms the elements (`takeWhileSync`, `dropWhileSync`, `starmapSync`, `tapSync`, `rejectSync`, `scanSync`, `intersperseSync`, `mapAsync`, `filterAsync`). This is Python's own rule: `islice`, `batched` and `groupby` take the iterable first, `takewhile` and `starmap` the function.
+
+See also the [Argument conventions in `@johnhenry/combinatorics`](../combinatorics/README.md#related-packages).
+
 | Function | Valid | Notes |
 | --- | --- | --- |
 | `take(n)`, `drop(n)` | integer `>= 0`, or `Infinity` | thrown when the transducer is created |
-| `group(n)`, `chunkedSync` / `chunkedAsync(size, it)` | integer `>= 1` | `Infinity` is not accepted |
+| `group(n)`, `chunkedSync` / `chunkedAsync(it, size)` | integer `>= 1` | `Infinity` is not accepted; the size-first order is deprecated |
 | `window(size, every)`, `windowedSync` / `windowedAsync(it, n)`, `pairwise*` | integer `>= 1` | |
 | `isliceSync` / `isliceAsync(it, start, stop, step)` | `start`, `stop` integer `>= 0` (`stop` may be `Infinity`); `step` integer `>= 1` | `null` and `undefined` mean "none" (`isliceSync(it, null, null, 2)`) |
 | `repeatSync` / `repeatAsync(value, times)` | integer `>= 0`, or `Infinity` | `undefined` (the default) is `Infinity` |
-| `teeSync` / `teeAsync(num)` | integer `>= 1` | there is no default |
+| `teeSync` / `teeAsync(num)` | integer `>= 1` | there is no default: `teeSync()` throws "num is required: an integer >= 1" (an explicit size, like `take` and `chunked`) |
+| `nthSync` / `nthAsync(it, n)` | integer `>= 0` | **never an error**: any other `n` (`-1`, `1.5`, `NaN`, `Infinity`, `"2"`, `2n`, `null`, `undefined`) returns the default value without touching the source |
 | `countSync` / `countAsync` (and `Big`) | `inc` positive and finite | a wrong type for `inc` is a `TypeError` |
 | `rangeSync` / `rangeAsync` | finite, non-zero step; number bounds within `Number.MAX_SAFE_INTEGER` | mixing numbers and bigints is a `TypeError` |
 
@@ -982,6 +1006,7 @@ foldSync((a, b) => a + b, 0, [1, 2, 3, 4]); // 10
 firstSync([1, 2, 3]); // 1
 lastSync([1, 2, 3]); // 3
 nthSync([10, 20, 30, 40], 2); // 30
+nthSync([10, 20, 30, 40], 1.5, "none"); // "none"  (an index is never an error)
 quantifySync([1, 2, 3, 4], (x) => x % 2 === 0); // 2
 minSync(["abc", "a", "ab"], (s) => s.length); // 'a'
 maxSync(["abc", "a", "ab"], (s) => s.length); // 'abc'
@@ -1454,14 +1479,13 @@ withEmitter(c, source);
 ## Related packages
 
 - **[`@johnhenry/combinatorics`](../combinatorics)** lives in the same repository, as `packages/combinatorics`.
-  It enumerates products, permutations and combinations lazily as plain generators. The two packages follow
-  different rules for invalid arguments. Here (since 0.2.0), an invalid size, count or bound throws a
-  `RangeError` at the call (`chunkedSync(it, 0)`, `windowedSync(it, 0)`). There, an invalid `r` or index does not
-  throw: `permutations([1, 2, 3], 1.5)` yields nothing, `nthProduct` returns `undefined` for an out-of-range
-  index and the counts return `0n`. Read each package's README for its rule rather than assuming one from the
-  other.
+  It enumerates products, permutations and combinations lazily as plain generators. Both packages follow the
+  [Argument conventions](#argument-validation): sizes throw here and yield nothing (or `0n`) there, and an invalid
+  index is "not found" in both (the default value here, `undefined` there). For example `chunkedSync(it, 0)` and
+  `windowedSync(it, 0)` throw a `RangeError`, while `permutations([1, 2, 3], 1.5)` yields nothing, `nthProduct`
+  returns `undefined` for an out-of-range index and the counts return `0n`.
 - **[`@johnhenry/math`](../math)** has the counting functions (`Combinatorics.binomial`, `permutationsCount`,
-  `factorial`, ...), which throw a `RangeError` for invalid arguments. Its `Combinatorics.product`,
+  `factorial`, ...), which throw a `RangeError` for invalid arguments (the odd one out: math counts throw, combinatorics counts return `0n`). Its `Combinatorics.product`,
   `permutations`, `combinations` and `combinationsWithReplacement` enumerators are deprecated in favor of
   `@johnhenry/combinatorics` and are removed in 0.4.0.
 - **[`@johnhenry/temporals`](https://github.com/johnhenry/temporals)** `Seq` is a *re-iterable* lazy sequence:

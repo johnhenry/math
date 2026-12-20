@@ -48,7 +48,7 @@ rather than because JavaScript needs it anymore.
 | `groupby` | `groupBySync` | `groupByAsync` | **diverges** — see below |
 | `pairwise` (3.10+) | `pairwiseSync` | `pairwiseAsync` | — |
 | more-itertools `windowed` | `windowedSync(iterable, n)` | `windowedAsync` | sliding windows of `n`; iterable first (see [argument order](#argument-order)); a `RangeError` at the call unless `n` is an integer `>= 1` |
-| `batched` (3.12+); more-itertools `chunked` | `chunkedSync(size, iterable)` (and the `group` transducer) | `chunkedAsync` | fixed-size chunks, the last may be short; `RangeError` for a `size` that is not an integer `>= 1`; distinct from `groupBySync`/`groupByAsync` below |
+| `batched` (3.12+); more-itertools `chunked` | `chunkedSync(iterable, size)` (and the `group` transducer) | `chunkedAsync` | fixed-size chunks, the last may be short; `RangeError` for a `size` that is not an integer `>= 1`; distinct from `groupBySync`/`groupByAsync` below |
 | `accumulate` | `scanSync(fn, init, iterable)` (and the `scan` transducer) | `scanAsync` | emits each running value, not the seed; Python's `initial=` form without the leading seed |
 | `roundrobin` (recipe) | `roundRobinSync(...iterables)` | `roundRobinAsync` | one item from each live input in turn, skipping the ones that ended; the async form pulls one input at a time, in turn |
 | more-itertools `interleave` | `interleaveSync(...iterables)` | `interleaveAsync` | like `roundRobin` but stops when the shortest ends (`chain.from_iterable(zip(*its))`), closing the others |
@@ -179,16 +179,17 @@ over time.
 
 ## Argument order
 
-The argument order is not one rule, and it does not always match Python:
+One rule, and it is Python's own: the iterable comes first when the other argument is a size, count,
+index or key; the function, predicate, separator or seed comes first when it transforms the elements.
 
 | Shape | Functions |
 |---|---|
-| function or size first, iterable last | `takeWhileSync(predicate, iterable)`, `dropWhileSync`, `starmapSync(fn, iterable)`, `chunkedSync(size, iterable)`, `scanSync(fn, init, iterable)`, `intersperseSync(separator, iterable)`, `tapSync`, `rejectSync`, `partitionSync(predicate, iterable)`, `mapAsync`/`filterAsync`/`flatMapAsync(fn, iterable)` |
-| iterable first | `isliceSync(iterable, ...)`, `windowedSync(iterable, n)` (and `pairwiseSync`), `compressSync(data, selectors)`, `groupBySync(iterable, key?)`, `cycleSync(iterable)`, `uniqueSync(iterable, key?)`, `enumerateSync(iterable)` |
+| iterable first (the other argument is a size, count, index or key) | `isliceSync(iterable, ...)`, `windowedSync(iterable, n)` (and `pairwiseSync`), `chunkedSync(iterable, size)`, `groupBySync(iterable, key?)`, `nthSync(iterable, n)`, `enumerateSync(iterable, start?)`, `uniqueSync(iterable, key?)`, `compressSync(data, selectors)`, `cycleSync(iterable)` |
+| function, predicate, separator or seed first (it transforms the elements) | `takeWhileSync(predicate, iterable)`, `dropWhileSync`, `starmapSync(fn, iterable)`, `scanSync(fn, init, iterable)`, `intersperseSync(separator, iterable)`, `tapSync`, `rejectSync`, `partitionSync(predicate, iterable)`, `mapAsync`/`filterAsync`/`flatMapAsync(fn, iterable)` |
 | options bag | `zipSync(iterables, { mode, padding })` |
 
-`windowed*` historically takes the iterable first (like `islice`, and like Python's
-`more_itertools.windowed(seq, n)`); the newer flat functions take the function or size first
-(`chunkedSync(size, iterable)`). Python's `itertools.batched(iterable, n)` and more-itertools'
-`chunked(iterable, n)` take the iterable first, so `chunkedSync` is **not** in Python's order. The
-two signatures are kept as they are; the mixed order is a known inconsistency, not a promise.
+Python agrees: `islice(iterable, ...)`, `batched(iterable, n)` and `groupby(iterable, key)` take the iterable first;
+`takewhile(predicate, iterable)`, `starmap(fn, iterable)` and `filterfalse(predicate, iterable)` take the function
+first. Before 0.3.0, `chunkedSync(size, iterable)` was the exception; it now takes the iterable first, and the old
+order still works but is `@deprecated`. `quantifySync(iterable, predicate)` (older than 0.2.0) also takes its
+predicate second, which is not this rule; it is unchanged.

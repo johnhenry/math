@@ -148,7 +148,8 @@ const cases: Array<[mode: "sync" | "async", Case]> = [
   ...twins("zipKeyed", (f, s) => f({ a: s, b: ints() }), { label: "(source first)", read: 3, pulled: 3 }),
   ...twins("zipLongest", (f, s) => f(0, s, ints()), { read: 3, pulled: 3 }),
   // --- flat functions derived from transducers, and multi-input scheduling ---
-  ...twins("chunked", (f, s) => f(2, s), { read: 2, pulled: 4 }),
+  ...twins("chunked", (f, s) => f(s, 2), { read: 2, pulled: 4 }),
+  ...twins("chunked", (f, s) => f(2, s), { label: "(deprecated size-first)", read: 2, pulled: 4 }),
   ...twins("scan", (f, s) => f((a: number, x: number) => a + x, 0, s), { read: 3, pulled: 3 }),
   ...twins("intersperse", (f, s) => f(",", s), { read: 3, pulled: 2 }),
   ...twins("tap", (f, s) => f(() => {}, s), { read: 3, pulled: 3 }),
@@ -165,6 +166,10 @@ const cases: Array<[mode: "sync" | "async", Case]> = [
   // --- consumers ---
   ...twins("first", (f, s) => f(s), { read: "consumer", pulled: 1 }),
   ...twins("nth", (f, s) => f(s, 2), { read: "consumer", pulled: 3 }),
+  ...twins("nth", (f, s) => f(s, 1.5), { label: "(1.5)", read: "consumer", pulled: 0 }),
+  ...twins("nth", (f, s) => f(s, Number.NaN), { label: "(NaN)", read: "consumer", pulled: 0 }),
+  ...twins("nth", (f, s) => f(s, Number.POSITIVE_INFINITY), { label: "(Infinity)", read: "consumer", pulled: 0 }),
+  ...twins("nth", (f, s) => f(s, -1), { label: "(-1)", read: "consumer", pulled: 0 }),
   ...twins("find", (f, s) => f((x: number) => x === 2, s), { read: "consumer", pulled: 3 }),
   ...twins("some", (f, s) => f((x: number) => x === 2, s), { read: "consumer", pulled: 3 }),
   ...twins("every", (f, s) => f((x: number) => x < 2, s), { read: "consumer", pulled: 3 }),

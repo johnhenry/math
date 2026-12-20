@@ -107,7 +107,7 @@ describe("single-input flat functions match a loop on seeded random input", () =
     const fn = (a: number, x: number) => a * 3 + x;
     const pred = (x: number) => x % 3 === 0;
     test(`round ${round} (${xs.length} items)`, async () => {
-      assert.deepEqual([...chunkedSync(size, xs)], refChunked(size, xs));
+      assert.deepEqual([...chunkedSync(xs, size)], refChunked(size, xs));
       assert.deepEqual([...scanSync(fn, 1, xs)], refScan(fn, 1, xs));
       assert.deepEqual([...intersperseSync(sep, xs)], refIntersperse(sep, xs));
       assert.deepEqual(
@@ -120,7 +120,7 @@ describe("single-input flat functions match a loop on seeded random input", () =
       assert.deepEqual(partitionSync(pred, xs), [xs.filter(pred), xs.filter((x) => !pred(x))]);
       for (const [kind, make] of asyncInputs(xs)) {
         const label = `async twin, ${kind} input`;
-        assert.deepEqual(await collect(chunkedAsync(size, make())), refChunked(size, xs), `chunked, ${label}`);
+        assert.deepEqual(await collect(chunkedAsync(make(), size)), refChunked(size, xs), `chunked, ${label}`);
         assert.deepEqual(await collect(scanAsync(fn, 1, make())), refScan(fn, 1, xs), `scan, ${label}`);
         assert.deepEqual(
           await collect(intersperseAsync(sep, make())),
@@ -152,8 +152,8 @@ describe("single-input flat functions match a loop on seeded random input", () =
   }
 
   test("chunked keeps a short last chunk and nothing for empty input", () => {
-    assert.deepEqual([...chunkedSync(2, [1, 2, 3])], [[1, 2], [3]]);
-    assert.deepEqual([...chunkedSync(2, [])], []);
+    assert.deepEqual([...chunkedSync([1, 2, 3], 2)], [[1, 2], [3]]);
+    assert.deepEqual([...chunkedSync([], 2)], []);
   });
 
   test("scan does not emit the seed; intersperse puts nothing before the first or after the last", () => {
@@ -198,8 +198,8 @@ describe("single-input flat functions match a loop on seeded random input", () =
 describe("argument matrices: invalid sizes throw a RangeError at the call, not at the first next()", () => {
   for (const bad of BAD_SIZES) {
     test(`chunked(${typeof bad === "bigint" ? `${bad}n` : (JSON.stringify(bad) ?? "undefined")})`, () => {
-      assert.throws(() => chunkedSync(bad as number, [1]), RangeError);
-      assert.throws(() => chunkedAsync(bad as number, [1]), RangeError);
+      assert.throws(() => chunkedSync([1], bad as number), RangeError);
+      assert.throws(() => chunkedAsync([1], bad as number), RangeError);
     });
     test(`windowed(.., ${typeof bad === "bigint" ? `${bad}n` : (JSON.stringify(bad) ?? "undefined")})`, () => {
       assert.throws(() => windowedSync([1, 2], bad as number), RangeError);
@@ -207,12 +207,12 @@ describe("argument matrices: invalid sizes throw a RangeError at the call, not a
     });
   }
   test("valid sizes are accepted", () => {
-    assert.deepEqual([...chunkedSync(1, [1, 2])], [[1], [2]]);
+    assert.deepEqual([...chunkedSync([1, 2], 1)], [[1], [2]]);
     assert.deepEqual([...windowedSync([1, 2, 3], 1)], [[1], [2], [3]]);
   });
   test("an invalid size does not touch the source", () => {
     const src = closable(5);
-    assert.throws(() => chunkedSync(0, src), RangeError);
+    assert.throws(() => chunkedSync(src, 0), RangeError);
     assert.throws(() => windowedSync(src, 0), RangeError);
     assert.equal(src.pulled, 0);
     assert.equal(src.closed, 0);
