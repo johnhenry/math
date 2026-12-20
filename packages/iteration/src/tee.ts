@@ -38,9 +38,10 @@ const validate = (name: string, options: TeeOptions, allowWait: boolean): Requir
   return { limit, overflow };
 };
 
-/** `num` must be an integer >= 1 (a tee with no branch has nowhere to put an item). */
+/** `num` is required and must be an integer >= 1 (a tee with no branch has nowhere to put an item). */
 const checkBranches = (name: string, num: unknown): void => {
   if (typeof num === "number" && Number.isInteger(num) && num >= 1) return;
+  if (num === undefined) throw new RangeError(`${name}: num is required: an integer >= 1`);
   throw new RangeError(
     `${name}: num must be an integer >= 1, got ${typeof num === "bigint" ? `${num}n` : typeof num === "string" ? JSON.stringify(num) : String(num)}`,
   );

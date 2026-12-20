@@ -1,5 +1,14 @@
 // Type-level tests, compiled by `npm run typecheck` (tsconfig.types.json) and never run.
-import { zipAsync, zipKeyedAsync, zipKeyedSync, zipLongestAsync, zipLongestSync, zipSync } from "../src/index.ts";
+import {
+  chunkedAsync,
+  chunkedSync,
+  zipAsync,
+  zipKeyedAsync,
+  zipKeyedSync,
+  zipLongestAsync,
+  zipLongestSync,
+  zipSync,
+} from "../src/index.ts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const expectType = <T>(_value: T): void => {};
@@ -111,3 +120,15 @@ zipSync([1, 2], [3, 4]);
 zipAsync([1], [2], [3]);
 // @ts-expect-error an unknown mode
 zipSync([[1]], { mode: "all" });
+
+// chunked: the iterable comes first; the size-first order still type-checks (it is @deprecated).
+const chunks = chunkedSync(["a", "b"], 2);
+assertEqual<ItemOf<typeof chunks>, string[]>(true);
+const legacyChunks = chunkedSync(2, [1, 2]);
+assertEqual<ItemOf<typeof legacyChunks>, number[]>(true);
+const asyncChunks = chunkedAsync([1, 2], 2);
+assertEqual<AsyncItemOf<typeof asyncChunks>, number[]>(true);
+// @ts-expect-error two sizes, or two iterables, are not an order
+chunkedSync(2, 3);
+// @ts-expect-error two sizes, or two iterables, are not an order
+chunkedSync([1], [2]);

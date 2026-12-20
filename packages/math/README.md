@@ -176,7 +176,7 @@ import { permutations } from "@johnhenry/combinatorics";
 
 A few behaviors differ (`product(g, g)` with one generator object, laziness, `r` handling); see
 [Migrating from `Combinatorics.*`](https://github.com/johnhenry/math/blob/main/packages/combinatorics/README.md#migrating-from-combinatorics-in-johnhenrymath).
-The counting functions (`Combinatorics.factorial`, `binomial`, `permutationsCount`, ...) stay here.
+The counting functions (`Combinatorics.factorial`, `binomial`, `permutationsCount`, ...) stay here. They throw a `RangeError` for an invalid argument (`Combinatorics.binomial(3, 1.5)`), unlike the counts in `@johnhenry/combinatorics`, which return `0n`: math counts throw, combinatorics counts return `0n`.
 
 ## License
 

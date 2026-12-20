@@ -31,6 +31,11 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ### Changed
 
+- `@johnhenry/iteration` (next minor): `chunkedSync(iterable, size)` / `chunkedAsync` take the iterable first (the 0.2.x
+  `chunkedSync(size, iterable)` still works, `@deprecated`); `nthSync` / `nthAsync` return the default value for any index that is not a
+  non-negative integer, without pulling from the source (0.2.1 returned the item at the next integer up for `1.5`); the license file is
+  `LICENSE`. Both iteration and combinatorics READMEs now state the same "Argument conventions". See
+  [`packages/iteration/docs/migration/0.3.0.md`](./packages/iteration/docs/migration/0.3.0.md).
 - `@johnhenry/combinatorics` README: bounded first example, a "Migrating from `Combinatorics.*`" section with a table of behaviour differences from `@johnhenry/math` 0.3.0, Node floor 26, License and Related packages sections (#166).
 - Publishing migrated from `scripts/publish-workspaces.mjs` (a `readdir`-over-`packages/` script
   with a per-package `npm view` idempotency guard) to

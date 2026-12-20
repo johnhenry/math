@@ -233,15 +233,20 @@ export const lastAsync = async <T, D = undefined>(
   return result;
 };
 
+/** A valid `nth` index: a non-negative integer number (anything else means "not found"). @ignore */
+const isIndex = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+
 /**
- * The item at position n (0-indexed), or defaultValue if out of range (or
- * if n is negative or NaN). Pulls exactly n + 1 items and closes the source
+ * The item at position n (0-indexed), or defaultValue if it is not found: `n` past the end, or
+ * not a non-negative integer (negative, `NaN`, `Infinity`, `1.5`, a string, a bigint, ...). An index
+ * is never an error and there is no negative indexing. An invalid `n` returns at once without
+ * pulling from, or closing, the source. Otherwise pulls exactly n + 1 items and closes the source
  * after taking the nth.
  * @kind function
  * @name nthSync
  */
 export const nthSync = <T, D = undefined>(iterable: Iterable<T>, n: number, defaultValue?: D): T | D => {
-  if (!(n >= 0)) return defaultValue as D;
+  if (!isIndex(n)) return defaultValue as D;
   let i = 0;
   for (const item of iterable) {
     if (i++ >= n) return item;
@@ -262,7 +267,7 @@ export const nthAsync = async <T, D = undefined>(
   defaultValue?: D,
   { signal }: SignalOptions = {},
 ): Promise<T | D> => {
-  if (!(n >= 0)) return defaultValue as D;
+  if (!isIndex(n)) return defaultValue as D;
   if (!signal) {
     let i = 0;
     for await (const item of iterable) {

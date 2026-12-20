@@ -37,7 +37,7 @@ for (const { dir, name } of publishable) {
       files.some((p) => /^readme(\.md)?$/i.test(p)),
       `${name}: no README in the tarball`,
     );
-    // The shipped file is the MIT text that package.json declares (iteration keeps its older copyright line, so no byte comparison).
+    // The shipped file is the MIT text that package.json declares.
     const shipped = readFileSync(new URL(license[0], dir), "utf8");
     assert.match(shipped, /Permission is hereby granted, free of charge/, `${name}: ${license[0]} is not the MIT text`);
     assert.match(shipped, /Copyright \(c\)/, `${name}: ${license[0]} has no copyright line`);

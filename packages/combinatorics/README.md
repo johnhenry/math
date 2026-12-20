@@ -309,7 +309,7 @@ this package.
 | `permutationsCount(5, 1.5)` | throws `RangeError` (the argument cannot become a `BigInt`) | `0n` |
 | `permutationsCount(2.5)` | throws `RangeError` | `0n` |
 | `permutationsCount(5)` (no `r`) | throws `TypeError`: `r` is required | `120n`: `r` defaults to `n` |
-| `binomial(3, 1.5)` vs `combinationsCount(3, 1.5)` | throws `RangeError` | `0n` |
+| `binomial(3, 1.5)` vs `combinationsCount(3, 1.5)` | throws `RangeError` | `0n` (math counts throw, combinatorics counts return `0n`: the odd one out among the [argument conventions](#related-packages)) |
 | `r` above `n` or negative in the counts | `0n` | `0n` (the same) |
 
 Things to check when migrating: code that relied on `product(g, g)` being empty, code that
@@ -325,10 +325,17 @@ describe 0.3.0 only: with 0.3.1 they yield nothing, as they do here.
 
 [`@johnhenry/iteration`](https://github.com/johnhenry/math/tree/main/packages/iteration) (0.2.0 and later) is
 the sibling package for one-shot iterator pipelines (slicing, windowing, zipping, tees, folds and async
-variants). The two follow different rules for invalid arguments. Iteration throws a `RangeError` at the call for
-an invalid size, count or bound (`chunkedSync(it, 0)`, `windowedSync(it, 0)`). This package does not throw for an
-invalid `r` or index: it yields an empty sequence, `undefined` or `0n`. Neither rule is a family-wide
-convention, so read the README of each package.
+variants). Its [Argument conventions](https://github.com/johnhenry/math/tree/main/packages/iteration#argument-validation)
+are the same as the ones below.
+
+**Argument conventions.** The same three rules hold in `@johnhenry/iteration` and `@johnhenry/combinatorics`.
+
+1. **Sizes and counts** (`take`, `drop`, `group`, `windowedSync`'s `n`, `chunkedSync`'s `size`, `isliceSync`'s bounds, `repeatSync`'s `times`, `teeSync`'s `num`, `rangeSync`'s `step`, `countSync`'s `inc`): an invalid one makes iteration throw a `RangeError` at the call. In combinatorics, `r` is a size, and an invalid `r` yields nothing (or `0n` from a count).
+2. **Indices** (`nthSync` / `nthAsync` in iteration, the `nth*` functions in combinatorics): never an error. An invalid, non-integer, negative (there is no negative indexing) or out-of-range index means "not found": iteration returns the default value (`undefined` unless you pass one), combinatorics returns `undefined`.
+3. **Argument order**: the iterable comes first when the other argument is a size, count, index or key (`isliceSync`, `windowedSync`, `chunkedSync`, `groupBySync`, `nthSync`, `enumerateSync`, `uniqueSync`, every combinatorics function); the function, predicate, separator or seed comes first when it transforms the elements (`takeWhileSync`, `dropWhileSync`, `starmapSync`, `tapSync`, `rejectSync`, `scanSync`, `intersperseSync`, `mapAsync`, `filterAsync`). This is Python's own rule: `islice`, `batched` and `groupby` take the iterable first, `takewhile` and `starmap` the function.
+
+For example `chunkedSync(it, 0)` and `windowedSync(it, 0)` in iteration throw a `RangeError`, while
+`permutations([1, 2, 3], 1.5)` here yields nothing and `combinationsCount(3, 1.5)` is `0n`.
 
 ## License
 

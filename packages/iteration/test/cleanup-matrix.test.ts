@@ -151,7 +151,8 @@ function* ints_true(): Generator<boolean> {
 }
 
 // --- flat functions derived from transducers, and the multi-input ones -----------
-twin("chunked", "stream", (s) => [2, s]);
+twin("chunked", "stream", (s) => [s, 2]);
+twin("chunked", "stream", (s) => [2, s], { label: "(deprecated size-first)" });
 twin("scan", "stream", (s, w) => [w((a: number, x: number) => a + x), 0, s], { cb: true });
 twin("intersperse", "stream", (s) => [",", s]);
 twin("tap", "stream", (s, w) => [w(() => {}), s], { cb: true });

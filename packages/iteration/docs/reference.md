@@ -305,10 +305,17 @@ const withWebSocket: <T, C extends AsyncChannel<T>>(channel: C, websocket: WebSo
 
 ### function chunkedAsync
 
-Asynchronous dual of chunkedSync.
+Asynchronous dual of chunkedSync. Also accepts a sync iterable.
+
+**Deprecated:** Pass the iterable first: `chunkedAsync(iterable, size)`. This order is the 0.2.x signature and still works.
 
 ```ts
+function chunkedAsync<T>(iterable: AsyncIterable<T> | Iterable<T>, size: number): AsyncGenerator<T[]>
 function chunkedAsync<T>(size: number, iterable: AsyncIterable<T> | Iterable<T>): AsyncGenerator<T[]>
+function chunkedAsync<T>(
+  first: AsyncIterable<T> | Iterable<T> | number,
+  second: AsyncIterable<T> | Iterable<T> | number,
+): AsyncGenerator<T[]>
 ```
 
 ---
@@ -317,16 +324,21 @@ function chunkedAsync<T>(size: number, iterable: AsyncIterable<T> | Iterable<T>)
 
 Split an iterable into arrays of `size` items; the last one may be shorter. Python's
 `itertools.batched`, more-itertools' `chunked`, and the `group` transducer. `size` must be an
-integer `>= 1`: a `RangeError` is thrown at the call otherwise.
+integer `>= 1`: a `RangeError` is thrown at the call otherwise. The iterable comes first, like
+`windowedSync`.
+
+**Deprecated:** Pass the iterable first: `chunkedSync(iterable, size)`. This order is the 0.2.x signature and still works.
 
 ```ts
+function chunkedSync<T>(iterable: Iterable<T>, size: number): Generator<T[]>
 function chunkedSync<T>(size: number, iterable: Iterable<T>): Generator<T[]>
+function chunkedSync<T>(first: Iterable<T> | number, second: Iterable<T> | number): Generator<T[]>
 ```
 
-| Parameter | Type | Description |
-| :-- | :-- | :-- |
-| `size` | `number` | items per chunk |
-| `iterable` | `Iterable<T>` | source |
+**Parameters**
+
+- `iterable`: source
+- `size`: items per chunk
 
 #### See
 
@@ -1280,8 +1292,10 @@ const nthAsync: <T, D = undefined>(iterable: AnyAsyncIterable<T>, n: number, def
 
 ### function nthSync
 
-The item at position n (0-indexed), or defaultValue if out of range (or
-if n is negative or NaN). Pulls exactly n + 1 items and closes the source
+The item at position n (0-indexed), or defaultValue if it is not found: `n` past the end, or
+not a non-negative integer (negative, `NaN`, `Infinity`, `1.5`, a string, a bigint, ...). An index
+is never an error and there is no negative indexing. An invalid `n` returns at once without
+pulling from, or closing, the source. Otherwise pulls exactly n + 1 items and closes the source
 after taking the nth.
 
 ```ts

@@ -570,27 +570,54 @@ export function isliceAsync<T>(
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * Resolve the two argument orders of `chunked*`: `(iterable, size)` is canonical (like `windowedSync` and
+ * Python's `batched`), `(size, iterable)` is the deprecated 0.2.x order. An iterable is never a number or
+ * a bigint, so a numeric first argument is unambiguous. The size is validated at the call either way.
+ * @ignore
+ */
+const chunkedArgs = <S>(first: unknown, second: unknown): { size: number; iterable: S } => {
+  const legacy = typeof first === "number" || typeof first === "bigint";
+  const size = (legacy ? first : second) as number;
+  const iterable = (legacy ? second : first) as S;
+  checkSize("chunked", size, 1);
+  if (typeof iterable === "number" || typeof iterable === "bigint") {
+    throw new TypeError("chunked: expected an iterable and a size, got two numbers");
+  }
+  return { size, iterable };
+};
+
+/**
  * Split an iterable into arrays of `size` items; the last one may be shorter. Python's
  * `itertools.batched`, more-itertools' `chunked`, and the `group` transducer. `size` must be an
- * integer `>= 1`: a `RangeError` is thrown at the call otherwise.
+ * integer `>= 1`: a `RangeError` is thrown at the call otherwise. The iterable comes first, like
+ * `windowedSync`.
  * @kind function
  * @name chunkedSync
- * @param size items per chunk
  * @param iterable source
+ * @param size items per chunk
  * @see chunkedAsync
  */
-export function chunkedSync<T>(size: number, iterable: Iterable<T>): Generator<T[]> {
-  checkSize("chunked", size, 1);
+export function chunkedSync<T>(iterable: Iterable<T>, size: number): Generator<T[]>;
+/** @deprecated Pass the iterable first: `chunkedSync(iterable, size)`. This order is the 0.2.x signature and still works. */
+export function chunkedSync<T>(size: number, iterable: Iterable<T>): Generator<T[]>;
+export function chunkedSync<T>(first: Iterable<T> | number, second: Iterable<T> | number): Generator<T[]> {
+  const { size, iterable } = chunkedArgs<Iterable<T>>(first, second);
   return fromTransducer(transducers.group<T>(size)).sync(iterable);
 }
 
 /**
- * Asynchronous dual of chunkedSync.
+ * Asynchronous dual of chunkedSync. Also accepts a sync iterable.
  * @kind function
  * @name chunkedAsync
  */
-export function chunkedAsync<T>(size: number, iterable: AsyncIterable<T> | Iterable<T>): AsyncGenerator<T[]> {
-  checkSize("chunked", size, 1);
+export function chunkedAsync<T>(iterable: AsyncIterable<T> | Iterable<T>, size: number): AsyncGenerator<T[]>;
+/** @deprecated Pass the iterable first: `chunkedAsync(iterable, size)`. This order is the 0.2.x signature and still works. */
+export function chunkedAsync<T>(size: number, iterable: AsyncIterable<T> | Iterable<T>): AsyncGenerator<T[]>;
+export function chunkedAsync<T>(
+  first: AsyncIterable<T> | Iterable<T> | number,
+  second: AsyncIterable<T> | Iterable<T> | number,
+): AsyncGenerator<T[]> {
+  const { size, iterable } = chunkedArgs<AsyncIterable<T> | Iterable<T>>(first, second);
   return fromTransducer(transducers.group<T>(size)).async(iterable);
 }
 
