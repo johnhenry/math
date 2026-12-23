@@ -32,6 +32,26 @@ import { map, filter } from "@johnhenry/iteration/transducers";
 import { someAsync } from "@johnhenry/iteration/consumers";
 ```
 
+| Subpath | Contents |
+| --- | --- |
+| `@johnhenry/iteration/abort` | `abortable`, `throwIfAborted` |
+| `@johnhenry/iteration/async-channel` | `AsyncChannel`, `CHANNEL_END` |
+| `@johnhenry/iteration/channel-decorators` | `withEmitter`, `withWebSocket` |
+| `@johnhenry/iteration/combine` | `mergeAsync`, `combineLatestAsync`, `withLatestFromAsync`, `latestAsync`, `sampleAsync` |
+| `@johnhenry/iteration/concurrency` | `mapConcurrentAsync`, `prefetchAsync` |
+| `@johnhenry/iteration/consumers` | terminal consumers (`someAsync`, `foldSync`, ...) |
+| `@johnhenry/iteration/count` | counting generators (`countSync`, `countAsync`, ...) |
+| `@johnhenry/iteration/empty-iterator` | `emptySync`, `emptyAsync` |
+| `@johnhenry/iteration/exhaust` | `exhaust`, `exhaustSync`, `exhaustAsync` |
+| `@johnhenry/iteration/is-iterator` | `isIterable`, `isAsyncIterable`, `exhaustable` |
+| `@johnhenry/iteration/iterator-tools` | `pause`, `reduceSync`, `reduceAsync`, `zipSync`, `zipAsync`, `HALT` and related helpers |
+| `@johnhenry/iteration/itertools` | the Python `itertools` style flat functions |
+| `@johnhenry/iteration/tee` | `teeSync`, `teeAsync` |
+| `@johnhenry/iteration/time` | `debounceAsync`, `throttleAsync` |
+| `@johnhenry/iteration/transduce` | `transduceSync`, `transduceAsync`, `transducePush`, `fromTransducer` |
+| `@johnhenry/iteration/transducers` | the transducers, as named exports |
+| `@johnhenry/iteration/pop-quiz/asserteventualequal` | legacy assertion kept for existing users: returns the message, or a `TestError` (it does not throw) |
+
 In a browser, import the same ESM files directly — there is no script-tag build:
 
 ```html

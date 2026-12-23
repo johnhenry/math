@@ -234,3 +234,12 @@ test('errors: "throw" rejects a queued throw() that waited behind blocked produc
   await blocked;
   await assert.rejects(channel.take(), /bad/);
 });
+
+test("AsyncChannel rejects a limit that would block every put()", () => {
+  for (const limit of [Number.NaN, -1, 1.5, "2"]) {
+    assert.throws(() => new AsyncChannel({ limit: limit as number }), RangeError, `limit = ${limit}`);
+  }
+  for (const limit of [0, 1, Number.POSITIVE_INFINITY]) {
+    assert.doesNotThrow(() => new AsyncChannel({ limit }));
+  }
+});

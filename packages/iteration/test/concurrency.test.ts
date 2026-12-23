@@ -250,3 +250,29 @@ test("prefetchAsync does not close a source whose next() threw, but closes on ea
   for await (const _ of prefetchAsync(2, early.source)) break;
   assert.equal(early.state.returns, 1);
 });
+
+test("prefetchAsync throws a RangeError for an n that is not an integer", async () => {
+  for (const n of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, "2", undefined]) {
+    // The source is finite and never reached: before the check, Infinity filled memory with reads.
+    let pulls = 0;
+    const source = {
+      [Symbol.iterator]: () => ({
+        next: () => {
+          if (++pulls > 100) throw new Error("kept reading");
+          return { done: false as const, value: pulls };
+        },
+      }),
+    };
+    await assert.rejects(prefetchAsync(n as number, source).next(), RangeError, `n = ${n}`);
+    assert.strictEqual(pulls, 0);
+  }
+});
+
+test("mapConcurrentAsync throws a RangeError for a fractional concurrency", async () => {
+  await assert.rejects(mapConcurrentAsync((x: number) => x, [1, 2], { concurrency: 1.5 }).next(), RangeError);
+  const out: number[] = [];
+  for await (const x of mapConcurrentAsync((x: number) => x, [1, 2], { concurrency: Number.POSITIVE_INFINITY })) {
+    out.push(x);
+  }
+  assert.deepStrictEqual(out, [1, 2]);
+});

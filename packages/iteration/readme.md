@@ -913,7 +913,8 @@ yielded (`rangeSync(-0, 2)` starts at `0`).
 
 One rule for sizes, counts and bounds: an argument that is not valid throws a **`RangeError` at the call**,
 before the first item is pulled (not at the first `next()`, and never by silently yielding nothing, the wrong
-number of items, or forever).
+number of items, or forever). The exceptions in timing are `mapConcurrentAsync` (`concurrency`) and
+`prefetchAsync` (`n`): they are async generators, so their `RangeError` arrives from the first `next()`.
 
 **Argument conventions.** The same three rules hold in `@johnhenry/iteration` and `@johnhenry/combinatorics`.
 
@@ -921,7 +922,7 @@ number of items, or forever).
 2. **Indices** (`nthSync` / `nthAsync` in iteration, the `nth*` functions in combinatorics): never an error. An invalid, non-integer, negative (there is no negative indexing) or out-of-range index means "not found": iteration returns the default value (`undefined` unless you pass one), combinatorics returns `undefined`.
 3. **Argument order**: the iterable comes first when the other argument is a size, count, index or key (`isliceSync`, `windowedSync`, `chunkedSync`, `groupBySync`, `nthSync`, `enumerateSync`, `uniqueSync`, every combinatorics function); the function, predicate, separator or seed comes first when it transforms the elements (`takeWhileSync`, `dropWhileSync`, `starmapSync`, `tapSync`, `rejectSync`, `scanSync`, `intersperseSync`, `mapAsync`, `filterAsync`). This is Python's own rule: `islice`, `batched` and `groupby` take the iterable first, `takewhile` and `starmap` the function.
 
-See also the [Argument conventions in `@johnhenry/combinatorics`](../combinatorics/README.md#related-packages).
+See also the [Argument conventions in `@johnhenry/combinatorics`](https://opensource.johnhenry.me/combinatorics/guide/#related-packages).
 
 | Function | Valid | Notes |
 | --- | --- | --- |
@@ -934,6 +935,9 @@ See also the [Argument conventions in `@johnhenry/combinatorics`](../combinatori
 | `nthSync` / `nthAsync(it, n)` | integer `>= 0` | **never an error**: any other `n` (`-1`, `1.5`, `NaN`, `Infinity`, `"2"`, `2n`, `null`, `undefined`) returns the default value without touching the source |
 | `countSync` / `countAsync` (and `Big`) | `inc` positive and finite | a wrong type for `inc` is a `TypeError` |
 | `rangeSync` / `rangeAsync` | finite, non-zero step; number bounds within `Number.MAX_SAFE_INTEGER` | mixing numbers and bigints is a `TypeError` |
+| `mapConcurrentAsync` `concurrency` | integer `>= 1`, or `Infinity` | from the first `next()` |
+| `prefetchAsync(n)` | integer (`n <= 0` is plain iteration) | from the first `next()` |
+| `new AsyncChannel({ limit })` | integer `>= 0`, or `Infinity` | thrown by the constructor |
 
 A string, a bigint, `NaN`, a fraction and a negative number are all invalid wherever an integer is
 required. These functions are plain functions that validate and then return a generator, so they are not
@@ -943,10 +947,10 @@ generator functions themselves (`windowedSync.constructor.name` is `"Function"`)
 ## Combinatorics — `@johnhenry/combinatorics`
 
 `product`, `permutations`, `combinations` and `combinationsWithReplacement` are not part of this package.
-They live in [`@johnhenry/combinatorics`](../combinatorics) (published on npm; source in `packages/combinatorics`
+They live in [`@johnhenry/combinatorics`](https://opensource.johnhenry.me/combinatorics/guide/) (published on npm; source in `packages/combinatorics`
 of this repository), together with `diagonalProduct`, `dependentProduct`, power sets, exact `bigint` counts and
-random access. The same four generators also exist as `Combinatorics.*` statics in `@johnhenry/math`, but those
-are deprecated and are being removed in `@johnhenry/math` 0.4.0. The counting functions
+random access. `@johnhenry/math` had the same four generators as `Combinatorics.*` statics; they were removed in
+`@johnhenry/math` 0.4.0. The counting functions
 (`Combinatorics.factorial`, `binomial`, `permutationsCount`, ...) stay in `@johnhenry/math`.
 
 ```javascript
@@ -961,7 +965,7 @@ sync generator" (these algorithms are inherently collect-then-compute, in Python
 this package plus the sync generator gives the identical result. `@johnhenry/combinatorics` is synchronous only,
 but `product` pulls its first input lazily, so an infinite first input streams. To move off `Combinatorics.*`,
 see "Migrating from `Combinatorics.*`" in the
-[combinatorics README](../combinatorics/README.md#migrating-from-combinatorics-in-johnhenrymath).
+[combinatorics README](https://opensource.johnhenry.me/combinatorics/guide/#migrating-from-combinatorics-in-johnhenrymath).
 
 ## Terminal consumers (`@johnhenry/iteration/consumers`)
 
@@ -1078,7 +1082,8 @@ for await (const page of mapConcurrentAsync(
 
 `prefetchAsync(n, iterable)` eagerly keeps up to `n` reads in flight ahead
 of the consumer in a bounded buffer, overlapping a slow producer with a
-slow consumer. `n <= 0` degenerates to plain iteration; early consumer exit
+slow consumer. `n <= 0` degenerates to plain iteration; any other non-integer
+`n` (including `Infinity` and `NaN`) throws a `RangeError`. Early consumer exit
 closes the source via `iterator.return()`.
 
 ```javascript
@@ -1289,6 +1294,32 @@ boundaries, and a source error drops a trailing value still waiting.
 
 This library provides a number of iterator related utilities.
 
+### `pause`
+
+`pause(milliseconds, value?)` returns a promise that resolves with `value` after the delay.
+
+```javascript
+import { pause } from "@johnhenry/iteration";
+console.log(await pause(100, "done")); // "done"
+```
+
+### `throwIfAborted`
+
+`throwIfAborted(signal?)` throws the signal's `reason` (an `"AbortError"` `DOMException` by default) when the
+signal has already aborted, and does nothing otherwise, including when there is no signal.
+
+```javascript
+import { throwIfAborted } from "@johnhenry/iteration";
+const controller = new AbortController();
+throwIfAborted(controller.signal); // nothing
+controller.abort();
+try {
+  throwIfAborted(controller.signal);
+} catch (error) {
+  console.log(error.name); // "AbortError"
+}
+```
+
 ### `isIterable` & `isAsyncIterable` & `exhaustable`
 
 Test whether a value is an iterable (has a callable `Symbol.iterator`), an
@@ -1341,8 +1372,8 @@ const again = await exhaustAsync(aIterator); // []  (the generator was used up b
 
 ### `teeSync` & `teeAsync`
 
-Tee iterator onto n other iterators
-Warning: Initial object may be emptied
+Tee iterator onto n other iterators.
+Warning: the branches consume the source you pass in. Read through the branches, not the source.
 
 **Changed in 0.2.0:** closing one branch (`return()`, or a `break` out of a loop over it) no longer closes the
 source. The source is closed once, when every branch has closed, and never when it ended or threw by itself.
@@ -1399,7 +1430,34 @@ longer counts toward the limit.
 
 ### `AsyncChannel`
 
-AsyncChannel is an experimental primative object.
+AsyncChannel is an experimental primitive object: producers `put()` items, consumers `take()` them or
+iterate the channel with `for await`.
+
+```javascript
+import { AsyncChannel, CHANNEL_END } from "@johnhenry/iteration";
+
+const channel = new AsyncChannel();
+await channel.put("a");
+await channel.break(); // end the channel
+
+await channel.take(); // "a"
+(await channel.take()) === CHANNEL_END; // true
+```
+
+`break()` queues the `CHANNEL_END` symbol behind the items already put. `take()` resolves with it, and
+`for await` stops there without yielding it.
+
+The constructor takes one optional object:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `limit` | `Infinity` | how many items are held before `put()` waits: an integer `>= 0`, or `Infinity` |
+| `cache` | `[]` | items already in the channel (only the first `limit` are kept) |
+| `transform` | identity | applied (and awaited) to each item passed to `put()` |
+| `debug` | none | called with `"put"`, `"take"`, `"break"` or `"throw"` for each of those calls |
+| `errors` | `"value"` | how a queued `throw()` reaches a later `take()` (see below) |
+
+`channel.pending()` is `true` while a `take()` is waiting for an item.
 
 **Backpressure (new in 2.0):** `put(item)` returns a `Promise<void>` that
 resolves once the channel has accepted the item — immediately while a taker
@@ -1473,12 +1531,17 @@ withWebSocket(c, socket);
 import { c } from "./declare.mjs";
 import { withEmitter } from "@johnhenry/iteration/channel-decorators";
 const source = new EventSource(/*sse url*/);
-withEmitter(c, source);
+withEmitter(c, source, "message"); // each item is a MessageEvent
 ```
+
+`withEmitter(channel, emitter, data = "data", end = "end", error = "error")` listens with `addListener`
+(a Node `EventEmitter`) or, if there is none, `addEventListener` (any `EventTarget`). An `EventSource` has no
+`"end"` event, so call `c.break()` yourself when you close it. An error that arrives as an event object is
+queued as an `Error` carrying the event's `message`, or `"<type> event"` when it has none.
 
 ## Related packages
 
-- **[`@johnhenry/combinatorics`](../combinatorics)** lives in the same repository, as `packages/combinatorics`.
+- **[`@johnhenry/combinatorics`](https://opensource.johnhenry.me/combinatorics/guide/)** lives in the same repository, as `packages/combinatorics`.
   It enumerates products, permutations and combinations lazily as plain generators. Both packages follow the
   [Argument conventions](#argument-validation): sizes throw here and yield nothing (or `0n`) there, and an invalid
   index is "not found" in both (the default value here, `undefined` there). For example `chunkedSync(it, 0)` and
@@ -1486,30 +1549,11 @@ withEmitter(c, source);
   returns `undefined` for an out-of-range index and the counts return `0n`.
 - **[`@johnhenry/math`](../math)** has the counting functions (`Combinatorics.binomial`, `permutationsCount`,
   `factorial`, ...), which throw a `RangeError` for invalid arguments (the odd one out: math counts throw, combinatorics counts return `0n`). Its `Combinatorics.product`,
-  `permutations`, `combinations` and `combinationsWithReplacement` enumerators are deprecated in favor of
-  `@johnhenry/combinatorics` and are removed in 0.4.0.
+  `permutations`, `combinations` and `combinationsWithReplacement` enumerators were removed in 0.4.0 in favor of
+  `@johnhenry/combinatorics`.
 - **[`@johnhenry/temporals`](https://github.com/johnhenry/temporals)** `Seq` is a *re-iterable* lazy sequence:
   each pass starts over. Everything in this package consumes a *one-shot* iterable (a generator is used up
   by one pass; `teeSync` / `teeAsync` and `cycleSync` are how to read one source more than once).
 
 The names for chunking, windowing and partitioning differ between these libraries; see the
 [vocabulary page](./docs/discussion/vocabulary.md).
-
-## Releasing
-
-`@johnhenry/iteration` publishes as part of the `johnhenry/math` monorepo, through that repo's root
-[Changesets](https://github.com/changesets/changesets) flow (`.github/workflows/release.yml`), not a
-standalone per-package workflow. You do not bump `version` by hand.
-
-1. Describe the change with `npm run changeset` from the `math` repo root (choose `@johnhenry/iteration` and
-   a bump level) and commit the generated file under `.changeset/` with the PR.
-2. Merge to `main`. The release workflow opens or updates a "chore: version packages" PR that applies the
-   version bumps and changelog entries.
-3. Merge that PR. The workflow verifies (typecheck, check, test, build, test:build) and publishes every
-   workspace package whose version is not yet on npm, so re-running it (including a manual
-   `workflow_dispatch`) is safe.
-
-Publishing uses npm trusted publishing (GitHub OIDC): there is no npm token or repository secret, and the
-package lists `johnhenry/math` and `release.yml` as its trusted publisher. See the root
-[README](../../README.md#releasing) for the full flow. (`scripts/npm-publish-if-new.mjs` in this package
-predates the monorepo and is not used by the release workflow.)

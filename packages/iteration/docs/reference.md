@@ -219,9 +219,9 @@ class AsyncChannel<T = unknown>
 - `errors`: `"value" | "throw"`
 - `put`: `(item: T, ...debug: unknown[]) => Promise<void>` - Put item onto Asynchronous Channel. Returns a Promise<void> that resolves once the channel has accepted the item: immediately when a taker is waiting or the cache has capacity, otherwise when a later take() frees a slot (backpressure -- bounded by `limit`). Replaces the pre-2.1 behavior of throwing "cache full" at capacity.
 - `take`: `(...debug: unknown[]) => Promise<T | typeof CHANNEL_END>` - Take item off of Asynchronous Channel
-- `break`: `(...debug: unknown[]) => Promise<void>` - Pause Asynchronous Channel
-- `throw`: `(message?: string, ...debug: unknown[]) => Promise<void>` - Stop Asynchronous Channel
-- `pending`: `() => boolean` - Return pending status of Asynchronous Channel
+- `break`: `(...debug: unknown[]) => Promise<void>` - End the channel: queue the `CHANNEL_END` marker. The `take()` that receives it resolves with `CHANNEL_END`, and async iteration stops there. The channel itself stays usable.
+- `throw`: `(message?: string, ...debug: unknown[]) => Promise<void>` - Queue an `Error` with the given message. A `take()` already waiting rejects with it; for a later `take()` the `errors` option decides whether it resolves with the error or rejects. The channel is not closed.
+- `pending`: `() => boolean` - `true` while at least one `take()` is waiting for an item
 - `toString`: `() => string` - Return string representation of Asynchronous Channel
 
 ---
@@ -288,8 +288,16 @@ const chainSync: <T>(...iterators: Array<Iterable<T>>) => Generator<T>
 Decorate Asynchronous Channel with generic emitter
 
 ```ts
-const withEmitter: <T, C extends AsyncChannel<T>>(channel: C, emitter: EmitterLike, data?: string, end?: string, error?: string) => C
+const withEmitter: <T, C extends AsyncChannel<T>>(channel: C, emitter: EmitterLike | EventTargetLike, data?: string, end?: string, error?: string) => C
 ```
+
+| Parameter | Type | Description |
+| :-- | :-- | :-- |
+| `channel` | `C` | channel to feed |
+| `emitter` | `EmitterLike \| EventTargetLike` | anything with `addListener` (a Node `EventEmitter`) or, failing that, `addEventListener` (an `EventTarget`, such as an `EventSource`). From an `EventTarget` the item put is the event object. |
+| `data?` | `string` | event whose payload is put on the channel |
+| `end?` | `string` | event that ends the channel |
+| `error?` | `string` | event that queues an error |
 
 ---
 
@@ -1406,7 +1414,9 @@ console.log('there.');
 Eagerly pull up to `n` items ahead of the consumer into a bounded
 buffer, so a slow consumer overlaps with a slow producer. `n <= 0`
 degenerates to plain iteration. Early consumer exit (or an error)
-closes the source via `return()`.
+closes the source via `return()`. Any other `n` that is not an integer
+(`NaN`, `Infinity`, `1.5`, `"2"`, `undefined`) throws a `RangeError` on the
+first `next()`.
 
 ```ts
 const prefetchAsync: <T>(n: number, iterable: AsyncIterable<T> | Iterable<T>) => AsyncGenerator<T>

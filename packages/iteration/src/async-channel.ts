@@ -78,6 +78,10 @@ export class AsyncChannel<T = unknown> {
     debug,
     errors = "value",
   }: AsyncChannelOptions<T> = {}) {
+    // Anything else (NaN, -1, ...) would leave every put() waiting for room that cannot appear.
+    if (!(limit === Infinity || (Number.isInteger(limit) && limit >= 0))) {
+      throw new RangeError("AsyncChannel: limit must be an integer >= 0, or Infinity");
+    }
     this.limit = limit;
     this.cache = cache.slice(0, limit);
     this.transform = transform;
@@ -175,7 +179,8 @@ export class AsyncChannel<T = unknown> {
     });
   }
   /**
-   * Pause Asynchronous Channel
+   * End the channel: queue the `CHANNEL_END` marker. The `take()` that receives it resolves with
+   * `CHANNEL_END`, and async iteration stops there. The channel itself stays usable.
    * @kind function
    * @name break
    */
@@ -193,7 +198,9 @@ export class AsyncChannel<T = unknown> {
     }
   }
   /**
-   * Stop Asynchronous Channel
+   * Queue an `Error` with the given message. A `take()` already waiting rejects with it; for a later
+   * `take()` the `errors` option decides whether it resolves with the error or rejects. The channel is
+   * not closed.
    * @kind function
    * @name throw
    */
@@ -212,7 +219,7 @@ export class AsyncChannel<T = unknown> {
     }
   }
   /**
-   * Return pending status of Asynchronous Channel
+   * `true` while at least one `take()` is waiting for an item
    * @kind function
    * @name pending
    * Note: should this be a getter?
