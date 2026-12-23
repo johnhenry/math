@@ -446,6 +446,7 @@ const RESERVED = new Set([
 ]);
 
 const LN10 = "2.302585092994046";
+const HALF_PI = "1.5707963267948966";
 
 type Node = Expr;
 
@@ -629,7 +630,8 @@ function funcReal(name: string, a: string, c: Ctx): string {
     case "csch":
       return `(1.0 / sinh(${a}))`;
     case "acot":
-      return `atan(1.0 / ${a})`;
+      // pi/2 - atan(x), as Symbolic.evaluate computes it: range (0, pi), no division. atan(1.0 / x) is pi lower for x < 0.
+      return `(${HALF_PI} - atan(${a}))`;
     case "asec":
       return `acos(1.0 / ${a})`;
     case "acsc":

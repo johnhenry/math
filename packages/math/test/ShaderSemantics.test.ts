@@ -64,12 +64,6 @@ REAL.push(
 const POINTS = [-2.5, -0.75, -0.2, 0.3, 0.9, 1.7, 6.25];
 const Y = 1.5;
 
-// Known differences, each with its issue; the last test fails once an entry stops differing, so it gets removed.
-const KNOWN_DIFFERENCES: Record<string, (x: number) => boolean> = {
-  "acot(x)": (x) => x < 0, // #182: emitted atan(1.0 / x) is pi below evaluate's pi/2 - atan(x)
-};
-const known = (source: string, x: number) => KNOWN_DIFFERENCES[source]?.(x) === true;
-
 test("real: emitted GLSL and WGSL compute what Symbolic.evaluate computes", () => {
   for (const source of REAL) {
     for (const dialect of DIALECTS) {
@@ -81,7 +75,6 @@ test("real: emitted GLSL and WGSL compute what Symbolic.evaluate computes", () =
         for (const x of POINTS) {
           const want = Symbolic.evaluate(source, { x, y: Y });
           if (!Number.isFinite(want)) continue; // outside the function's real domain
-          if (known(source, x)) continue;
           const got = program.evaluate(out.expression, { x, y: Y });
           assert.equal(typeof got, "number");
           assert.ok(
@@ -92,6 +85,20 @@ test("real: emitted GLSL and WGSL compute what Symbolic.evaluate computes", () =
         }
         assert.ok(checked > 0, `${source} was checked at no point`);
       }
+    }
+  }
+});
+
+test("#182 acot is pi/2 - atan(x) on both sides of zero, and at zero", () => {
+  assert.equal(Symbolic.toGLSL("acot(x)").expression, "(1.5707963267948966 - atan(x))");
+  assert.equal(Symbolic.toWGSL("acot(x)").expression, "(1.5707963267948966 - atan(x))");
+  for (const dialect of DIALECTS) {
+    const out = compile("acot(x)", dialect);
+    const program = new ShaderProgram("", { precision: "f64" });
+    for (const x of [-1e6, -2.5, -0.75, -0.2, 0, 0.2, 2.5, 1e6]) {
+      const got = program.evaluate(out.expression, { x }) as number;
+      assert.ok(close(got, Symbolic.evaluate("acot(x)", { x }), 1e-12), `${dialect} x=${x}: ${got}`);
+      assert.ok(got > 0 && got < Math.PI);
     }
   }
 });
@@ -222,15 +229,4 @@ test("the interpreter refuses what it does not model instead of guessing", () =>
   // f32 really is 32-bit: 0.1 is stored as the nearest float, not the nearest double
   assert.equal(p.evaluate("x", { x: 0.1 }), Math.fround(0.1));
   assert.equal(new ShaderProgram("", { precision: "f64" }).evaluate("x", { x: 0.1 }), 0.1);
-});
-
-test("known differences still differ (remove the entry when its issue is fixed)", () => {
-  for (const [source, where] of Object.entries(KNOWN_DIFFERENCES)) {
-    const out = compile(source, "glsl", { variables: ["x", "y"] });
-    const program = new ShaderProgram("", { precision: "f64" });
-    for (const x of POINTS.filter(where)) {
-      const got = program.evaluate(out.expression, { x, y: Y }) as number;
-      assert.ok(!close(got, Symbolic.evaluate(source, { x, y: Y }), 1e-9), `${source} at x=${x} now agrees`);
-    }
-  }
 });
