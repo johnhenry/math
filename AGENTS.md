@@ -71,6 +71,16 @@ This is the only way to catch "works on my checked-out tree" bugs (missing
   before examples; do the same locally or example 05 fails on stale
   `dist/`.
 
+- **A "cancelled" test file in `npm test` is usually not the failure.** `turbo run test` stops the
+  other packages' test tasks as soon as one package fails. A file still running at that moment
+  (usually `packages/math/test/SympyOracle.test.ts`, the slowest one: every case starts Python and
+  imports SymPy) is then reported as cancelled, with "Promise resolution is still pending but the
+  event loop has already resolved". No test there has a timeout. Look for the first `✖` in another
+  package (#180).
+- **No wall-clock bounds in tests.** Under machine load a linear run can take a hundred times longer
+  with nothing wrong. Count the operation that would make it quadratic, or bound CPU time
+  (`countLargeShifts` in `packages/iteration/test/helpers.ts` does both).
+
 ## Definition of done
 
 A change is done when all of the following hold, not just when tests pass:

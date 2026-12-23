@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import * as lib from "../src/index.ts";
-import { closable, closableAsync, collect, takeN } from "./helpers.ts";
+import { CPU_BACKSTOP_MS, closable, closableAsync, collect, countLargeShifts, takeN } from "./helpers.ts";
 
 const { takeWhile, dropWhile, flatMap, cat, window, distinct, enumerate, scan, accumulate, take, group, map } =
   lib.transducers;
@@ -379,28 +379,31 @@ describe("flatMap", () => {
         },
       };
     };
-    const started = Date.now();
-    let count = 0;
-    let last = -1;
-    for (const x of transduceSync(flatMap(big))([0])) {
-      count++;
-      last = x;
-    }
-    assert.equal(count, N);
-    assert.equal(last, N - 1);
-    assert.equal(calls, 1, "fn runs once per input item");
-    assert.equal((await collect(transduceAsync(flatMap(big))([0]))).length, N);
-    assert.equal(transducePush(flatMap(big)).step(0).length, N);
-    assert.equal(
-      [
-        ...transduceSync(
-          flatMap(big),
-          map((x: number) => x + 1),
-        )([0, 1]),
-      ].length,
-      2 * N,
-    );
-    assert.ok(Date.now() - started < 10_000, "generous bound: a quadratic buffer would take minutes");
+    // No wall-clock bound: it failed under machine load with nothing wrong (#180). See countLargeShifts.
+    const { shifts, ms, cpuMs } = await countLargeShifts(async () => {
+      let count = 0;
+      let last = -1;
+      for (const x of transduceSync(flatMap(big))([0])) {
+        count++;
+        last = x;
+      }
+      assert.equal(count, N);
+      assert.equal(last, N - 1);
+      assert.equal(calls, 1, "fn runs once per input item");
+      assert.equal((await collect(transduceAsync(flatMap(big))([0]))).length, N);
+      assert.equal(transducePush(flatMap(big)).step(0).length, N);
+      assert.equal(
+        [
+          ...transduceSync(
+            flatMap(big),
+            map((x: number) => x + 1),
+          )([0, 1]),
+        ].length,
+        2 * N,
+      );
+    });
+    assert.equal(shifts, 0, "no shift() on a large buffer (quadratic)");
+    assert.ok(cpuMs < CPU_BACKSTOP_MS, `used ${cpuMs.toFixed(0)} ms of CPU (${ms.toFixed(0)} ms elapsed)`);
   });
 
   test("cat is a transducer value (flatMap with identity)", () => {
