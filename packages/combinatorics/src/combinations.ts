@@ -1,4 +1,4 @@
-import { toPool, validR } from "./internal.ts";
+import { MAX_TUPLE, toPool, validR } from "./internal.ts";
 
 /**
  * `r`-length combinations of `input` without replacement, in input order
@@ -7,7 +7,7 @@ import { toPool, validR } from "./internal.ts";
  *
  * - An invalid `r` yields NOTHING: anything that is not a `number`, an integer,
  *   `>= 0` (`-1`, `1.5`, `NaN`, `Infinity`, `undefined`, `"2"`, `2n`; `-0` is 0). `r` above `2**32 - 1` (the longest array) is
- *   the same: a practical limit, answered with an empty sequence, not a throw.
+ *   the same, answered with an empty sequence, not a throw.
  *   It never throws and never loops. This deliberately differs from Python, which
  *   raises for a negative `r`, and from `Combinatorics.binomial(3, 1.5)` in
  *   `@johnhenry/math`, which throws a `RangeError`: an enumerator answers "none"
@@ -38,12 +38,13 @@ export function* combinations<T>(input: Iterable<T>, r: number): Generator<T[]> 
  * (`itertools.combinations_with_replacement`). The same invalid-`r` rule, buffering,
  * error and fresh-tuple behaviour as {@link combinations}. Unlike `combinations`,
  * `r` may exceed the input length (`combinationsWithReplacement([1, 2], 3)` has 4
- * results); an empty input yields nothing unless `r = 0`.
+ * results); an empty input yields nothing unless `r = 0`. An `r` above `2**24`
+ * yields nothing: building a much longer tuple can abort the process.
  */
 export function* combinationsWithReplacement<T>(input: Iterable<T>, r: number): Generator<T[]> {
   const pool = toPool(input);
   const n = pool.length;
-  if (!validR(r)) return;
+  if (!validR(r) || r > MAX_TUPLE) return;
   if (n === 0 && r > 0) return;
   const indices: number[] = new Array(r).fill(0);
   yield indices.map((i) => pool[i]);

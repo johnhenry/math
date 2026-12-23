@@ -1,12 +1,18 @@
 /** Shared helpers. Not exported from the package. */
 
-/** The longest tuple an array can hold. An `r` above it cannot be materialized. */
+/** The largest `r` the arguments accept (the longest array length). Counts use this bound. */
 export const MAX_R = 2 ** 32 - 1;
 
 /**
+ * The longest tuple the enumerators build when `r` is not bounded by the input (`cartesianPower` and
+ * the with-replacement forms). Allocating tuples far longer than this aborts the whole process with a
+ * V8 out-of-memory error that cannot be caught, long before the array-length limit.
+ */
+export const MAX_TUPLE = 2 ** 24;
+
+/**
  * True when `r` is a `number`, an integer, `>= 0` (`-0` included) and at most
- * {@link MAX_R}. Everything else is "invalid r" and yields nothing. The upper
- * bound is a practical limit: a tuple longer than an array can be cannot exist.
+ * {@link MAX_R}. Everything else is "invalid r" and yields nothing.
  */
 export function validR(r: unknown): r is number {
   return typeof r === "number" && Number.isInteger(r) && r >= 0 && r <= MAX_R;

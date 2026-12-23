@@ -1,5 +1,5 @@
 import { binom, toIndex } from "./bigint.ts";
-import { bufferByIdentity, toPool, validR } from "./internal.ts";
+import { bufferByIdentity, MAX_TUPLE, toPool, validR } from "./internal.ts";
 
 /**
  * Random access: the item at position `index` of the matching enumerator,
@@ -131,7 +131,7 @@ export function nthCombinationWithReplacement<T>(
   r: number,
 ): T[] | undefined {
   let i = toIndex(index);
-  if (i === undefined || !validR(r)) return undefined;
+  if (i === undefined || !validR(r) || r > MAX_TUPLE) return undefined; // as the enumerator
   const pool = toPool(input);
   const n = pool.length;
   if (r === 0) return i === 0n ? [] : undefined;

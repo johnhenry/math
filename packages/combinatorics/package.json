@@ -1,7 +1,7 @@
 {
   "name": "@johnhenry/combinatorics",
   "version": "0.1.2",
-  "description": "Enumerate Cartesian products, permutations and combinations (with and without replacement) as plain generators. Python itertools order, mapped-tuple typing for product, zero runtime dependencies.",
+  "description": "Enumerate, count and index Cartesian products (also fair and dependent), permutations, combinations (with and without replacement), power sets and multisets as plain generators. Python itertools order, mapped-tuple typing for product, zero runtime dependencies.",
   "type": "module",
   "publishConfig": {
     "access": "public",
