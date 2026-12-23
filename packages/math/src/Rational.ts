@@ -58,6 +58,11 @@ export class Rational {
    * `maxDenominator`. With the default limit, a non-zero value too small to be approximated within it
    * (the result would be 0) is instead read exactly as its shortest decimal form, so `1e-7` is
    * `1/10000000`. With an explicit `maxDenominator` the limit always holds.
+   *
+   * The result is an approximation whenever the value has no exact fraction within the limit, and
+   * nothing reports that: `Math.PI` gives `1146408/364913` and `1.234e-4` gives `11/89141`, not
+   * `617/5000000`. `Rational.fromNumber(v).toNumber() === v` tells whether the result converts back to
+   * the same double.
    */
   static fromNumber(value: number, maxDenominator?: number): Rational {
     if (Number.isInteger(value)) return new Rational(BigInt(value), 1n);

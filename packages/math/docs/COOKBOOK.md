@@ -372,7 +372,10 @@ import { Rational, Structure, Symbolic } from "@johnhenry/math";
 
 // Exact evaluation over Rational arithmetic instead of floats -- throws for
 // anything not exactly representable (func/call2 nodes, non-integer pow
-// exponents), so callers should fall back to Symbolic.evaluate on catch:
+// exponents), so callers should fall back to Symbolic.evaluate on catch.
+// Numeric constants are read with Rational.fromNumber and are not checked:
+// short decimals are exact (0.1 is 1/10), but pi, e and long decimals are
+// approximated without an error.
 Symbolic.evaluateExact("1/3").toString(); // => "1/3"
 Symbolic.evaluateExact("x+1/2", { x: new Rational(1n, 2n) }).toString(); // => "1"
 

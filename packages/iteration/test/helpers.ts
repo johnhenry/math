@@ -360,3 +360,39 @@ export function takeN<T>(iterable: Iterable<T> | AsyncIterable<T>, n: number): T
   it.return?.();
   return out;
 }
+
+/**
+ * Wall-clock bounds are not reliable on a loaded shared machine: a linear run that takes 0.1 s on
+ * an idle machine has been seen to take 12 to 21 s of wall time when the process is starved (#180),
+ * and the old 1500 ms and 10 s bounds both failed that way with nothing wrong. The quadratic cost
+ * these tests guard against comes from `Array.prototype.shift()` on a large buffer, so count those
+ * calls instead: the count is the same under any load. Only arrays longer than SHIFT_THRESHOLD are
+ * counted, so unrelated small shifts (test runner, streams) never register. A
+ * `while (buf.length) yield buf.shift()` drain makes about n counted calls; the index drain makes
+ * none.
+ *
+ * `cpuMs` is the CPU time (user + system) this process used during `run`. Time spent waiting for a
+ * busy machine is not in it, so a bound on it (CPU_BACKSTOP_MS) stays as a backstop against other
+ * quadratic shapes without failing under load. `ms` is the wall time, for messages only.
+ */
+const SHIFT_THRESHOLD = 1000;
+export const CPU_BACKSTOP_MS = 20_000;
+export const countLargeShifts = async <T>(
+  run: () => T | Promise<T>,
+): Promise<{ result: T; shifts: number; ms: number; cpuMs: number }> => {
+  const original = Array.prototype.shift;
+  let shifts = 0;
+  Array.prototype.shift = function (this: unknown[]) {
+    if (this.length > SHIFT_THRESHOLD) shifts++;
+    return original.call(this);
+  } as typeof Array.prototype.shift;
+  const t0 = performance.now();
+  const cpu0 = process.cpuUsage();
+  try {
+    const result = await run();
+    const cpu = process.cpuUsage(cpu0);
+    return { result, shifts, ms: performance.now() - t0, cpuMs: (cpu.user + cpu.system) / 1000 };
+  } finally {
+    Array.prototype.shift = original;
+  }
+};

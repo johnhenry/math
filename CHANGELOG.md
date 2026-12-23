@@ -20,6 +20,14 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 All of the above: #178.
 
+### Changed
+
+- `@johnhenry/iteration` tests: the 200k-item `flatMap` test no longer has a 10 s wall-clock limit, which failed on a loaded
+  machine with nothing wrong and made `turbo` cancel the other packages' tests (reported as a cancelled
+  `SympyOracle.test.ts`). It now counts `shift()` calls on large buffers, with a CPU-time backstop, like `drain.test.ts` (#180).
+- `@johnhenry/math` docs: `Symbolic.evaluateExact` and `Rational.fromNumber` say that constants such as `pi`, `e` and
+  `1.234e-4` are approximated without an error (#107); the README says that `simplify` folds constants as floats (#110).
+
 ## Released up to 2026-12-20
 
 The entries below are already on npm; each package's own `CHANGELOG.md` says in which version.

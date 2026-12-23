@@ -845,6 +845,14 @@ export class Symbolic {
    * a plain float evaluation on catch. `cmp` evaluates to exactly `1`/`0`
    * via `Rational.compare`; `piecewise` selects the branch exactly (first
    * `cond` whose Rational is nonzero).
+   *
+   * Numeric constants are not checked for exactness: each is read with
+   * {@link Rational.fromNumber}, a best approximation with a denominator of
+   * at most 1,000,000. Integers and short decimals come out exact (`0.1` is
+   * `1/10`, `1e-7` is `1/10000000`), but `pi`, `e` and a literal such as
+   * `1.234e-4` (read as `11/89141`) are approximated without an error. To
+   * detect that, test `Rational.fromNumber(v).toNumber() === v` for the
+   * constants of the expression before evaluating.
    */
   static evaluateExact(expr: Expr | string, env: Record<string, Rational> = {}): Rational {
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
