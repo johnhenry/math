@@ -5,6 +5,7 @@ import { Interval } from "../src/Interval.ts";
 import { Quaternion } from "../src/Quaternion.ts";
 import { Rational } from "../src/Rational.ts";
 import { Structure } from "../src/Structure.ts";
+import { Symbolic } from "../src/Symbolic.ts";
 import { Vector } from "../src/Vector.ts";
 
 const close = (a: number, b: number, eps = 1e-9) => Math.abs(a - b) <= eps;
@@ -188,4 +189,19 @@ test("Structure.quaternionRing and dualNumbers presets", () => {
   const D = Structure.dualNumbers();
   const two = new DualNumber(2, 1);
   assert.ok(H !== null && D.equality(D.multiply(two, two), new DualNumber(4, 4)));
+});
+
+test("Rational.fromNumber: a tiny non-zero value is not turned into 0 (issue #107)", () => {
+  assert.equal(String(Rational.fromNumber(1e-7)), "1/10000000");
+  assert.equal(String(Rational.fromNumber(-1e-7)), "-1/10000000");
+  assert.equal(String(Rational.fromNumber(9e-7)), "9/10000000");
+  assert.equal(String(Rational.fromNumber(1.25e-9)), "1/800000000");
+  assert.equal(Rational.fromNumber(5e-324).toString(), `1/${2n * 10n ** 323n}`);
+  // An explicit limit still holds.
+  assert.equal(String(Rational.fromNumber(1e-7, 1000)), "0");
+  assert.equal(String(Rational.fromNumber(0)), "0");
+});
+
+test("Symbolic.evaluateExact keeps a small literal (issue #107)", () => {
+  assert.equal(String(Symbolic.evaluateExact("1e-7 * x", { x: Rational.fromNumber(1) })), "1/10000000");
 });

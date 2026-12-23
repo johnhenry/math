@@ -18,6 +18,15 @@ const toBig = (x: bigint | number): bigint => {
   return BigInt(x);
 };
 
+/** The exact value of a finite number's shortest decimal form, e.g. `-1.5e-7` is `-15/100000000`. */
+function fromDecimalString(value: number): Rational {
+  const [mantissa, exponent = "0"] = String(value).split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const scale = Number(exponent) - fraction.length;
+  const digits = BigInt(whole + fraction);
+  return scale >= 0 ? new Rational(digits * 10n ** BigInt(scale)) : new Rational(digits, 10n ** BigInt(-scale));
+}
+
 export class Rational {
   readonly numerator: bigint;
   readonly denominator: bigint;
@@ -44,25 +53,33 @@ export class Rational {
     return Rational.fromNumber(value);
   }
 
-  /** Best rational approximation of a float via continued fractions. */
-  static fromNumber(value: number, maxDenominator = 1_000_000): Rational {
+  /**
+   * Best rational approximation of a float via continued fractions, with a denominator of at most
+   * `maxDenominator`. With the default limit, a non-zero value too small to be approximated within it
+   * (the result would be 0) is instead read exactly as its shortest decimal form, so `1e-7` is
+   * `1/10000000`. With an explicit `maxDenominator` the limit always holds.
+   */
+  static fromNumber(value: number, maxDenominator?: number): Rational {
     if (Number.isInteger(value)) return new Rational(BigInt(value), 1n);
     if (!Number.isFinite(value)) throw new Error("Cannot make a Rational from a non-finite number.");
     let [h0, h1] = [0n, 1n];
     let [k0, k1] = [1n, 0n];
     let x = value;
-    const maxD = BigInt(maxDenominator);
+    const maxD = BigInt(maxDenominator ?? 1_000_000);
+    // A non-zero value must not silently become 0 unless the caller chose the limit that forces it.
+    const result = (n: bigint, d: bigint) =>
+      n === 0n && value !== 0 && maxDenominator === undefined ? fromDecimalString(value) : new Rational(n, d);
     for (let i = 0; i < 64; i++) {
       const a = Math.floor(x);
       const aB = BigInt(a);
       [h0, h1] = [h1, aB * h1 + h0];
       [k0, k1] = [k1, aB * k1 + k0];
-      if (k1 > maxD) return new Rational(h0, k0);
+      if (k1 > maxD) return result(h0, k0);
       const frac = x - a;
       if (frac < 1e-15) break;
       x = 1 / frac;
     }
-    return new Rational(h1, k1);
+    return result(h1, k1);
   }
 
   add(other: Rational): Rational {
