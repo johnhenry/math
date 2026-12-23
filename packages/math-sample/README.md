@@ -212,6 +212,12 @@ skipped, progress }`; points where the field is non-finite are dropped and count
   `runsOf` gives one run per segment. Cells with a non-finite corner are skipped.
 - `sampleContours(f, xDomain, yDomain, { grid, levels | count })`: one pass for all levels; default levels are
   spread strictly between the grid's least and greatest value.
+- `joinSegments(segments, tolerance?)`: chains those segments into long polylines by matching endpoints, returning
+  `{ polylines, polylineCount, closed }`. `polylines` is `Samples` with one `NaN` row between polylines; a loop
+  repeats its first point as its last. The default tolerance is `1e-9` of the larger side of the bounding box.
+  For contours, call it once per level (`curves[k].segments`). It joins what the grid produced and no more: each
+  endpoint pairs with at most one other, so a curve that crosses itself comes back as several polylines, and
+  segments of rounding-error length (the curve passing exactly through a grid node) are dropped.
 - `sampleGradient(fx, fy, xDomain, yDomain, { grid })`: arrow tails and components with magnitudes.
 
 ## What it does not do (yet)
@@ -222,7 +228,8 @@ skipped, progress }`; points where the field is non-finite are dropped and count
   then become products, use `x_1`).
 - **No interval-robust implicit mode.** `sampleImplicit` is a plain grid; thin features narrower
   than a cell and isolated points can be missed (the quadtree/interval variant needs
-  `Symbolic.evaluateInterval`, johnhenry/math#108). Segments are not joined into long polylines.
+  `Symbolic.evaluateInterval`, johnhenry/math#108).
+  `sampleImplicit` and `sampleContours` return unjoined segments; pass them to `joinSegments` for polylines.
 - **Meshes are uniform grids.** No adaptive refinement for surfaces or space curves; normals come from
   finite differences of the vertex grid (one-sided at holes and edges), not from analytic gradients.
 - **Budgets stop at row boundaries**, and the time limit is only checked there. The ODE integrators take

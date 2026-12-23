@@ -1,5 +1,5 @@
 import { assertCount, assertRange, type Budget, type Cancellable, Meter, type Progress, progress } from "./budget.ts";
-import type { Domain, Samples } from "./sample.ts";
+import { type Domain, runsOf, type Samples } from "./sample.ts";
 
 export type Fn2 = (x: number, y: number) => number;
 
@@ -11,7 +11,7 @@ export interface Grid2Options extends Budget, Cancellable {
 export interface ImplicitCurve {
   /**
    * Segments as rows: each segment is two rows (its endpoints) followed by one `NaN` separator row, so
-   * `Samples` gap rules hold and `runsOf` yields one run per segment (join them if you wish).
+   * `Samples` gap rules hold and `runsOf` yields one run per segment (`joinSegments` chains them into polylines).
    */
   segments: Samples;
   segmentCount: number;
@@ -255,5 +255,148 @@ export function sampleGradient(
     magnitude: M.slice(0, m),
     maxMagnitude: max,
     progress: progress(done, rws, reason),
+  };
+}
+
+export interface JoinedCurve {
+  /**
+   * Polylines as rows, one `NaN` separator row between them (never first or last), so `runsOf` yields one run per
+   * polyline. A closed polyline repeats its first point as its last row.
+   */
+  polylines: Samples;
+  polylineCount: number;
+  /** One entry per polyline, in order: whether it closed up into a loop. */
+  closed: boolean[];
+}
+
+/**
+ * Chain the unjoined pieces of `sampleImplicit` / `sampleContours` (or any `NaN`-separated runs) into long
+ * polylines by matching endpoints.
+ *
+ * Two endpoints match when they are within `tolerance` of each other in both x and y. Neighbouring
+ * marching-squares cells compute their shared crossing separately, so the two copies can differ in the last
+ * bits; the default tolerance is `1e-9` times the larger side of the input's bounding box, far below one grid
+ * cell and far above rounding. Each endpoint is matched to at most one other (the nearest still free), so where
+ * three or more pieces meet at a point the extra ones start polylines of their own. Pieces shorter than the
+ * tolerance are dropped. Pieces are reversed as needed; the output order follows the input order of each
+ * polyline's first piece, open polylines first, then loops.
+ */
+export function joinSegments(segments: Samples, tolerance?: number): JoinedCurve {
+  const { x, y } = segments;
+  let tol = tolerance;
+  if (tol === undefined) {
+    let xmin = Infinity;
+    let xmax = -Infinity;
+    let ymin = Infinity;
+    let ymax = -Infinity;
+    for (let k = 0; k < x.length; k++) {
+      const a = x[k] as number;
+      const b = y[k] as number;
+      if (Number.isNaN(a) || Number.isNaN(b)) continue;
+      if (a < xmin) xmin = a;
+      if (a > xmax) xmax = a;
+      if (b < ymin) ymin = b;
+      if (b > ymax) ymax = b;
+    }
+    const extent = Math.max(xmax - xmin, ymax - ymin);
+    tol = extent > 0 ? extent * 1e-9 : 0;
+  }
+  if (!(tol >= 0) || !Number.isFinite(tol)) throw new RangeError("tolerance must be a finite number >= 0");
+  const near = (i: number, j: number) =>
+    Math.abs((x[i] as number) - (x[j] as number)) <= tol && Math.abs((y[i] as number) - (y[j] as number)) <= tol;
+
+  // pieces: [first row, last row] of each run with two or more rows that is not shorter than the tolerance
+  const pieces: Array<[number, number]> = [];
+  for (const [start, end] of runsOf(segments)) {
+    if (end - start < 2) continue;
+    if (end - start === 2 && near(start, start + 1)) continue;
+    pieces.push([start, end - 1]);
+  }
+
+  // endpoint e belongs to piece e >> 1; e & 1 says which end (0 = first row, 1 = last row)
+  const rowOf = (e: number) => (pieces[e >> 1] as [number, number])[e & 1] as number;
+  const cell = tol > 0 ? tol : 1;
+  const key = (cx: number, cy: number) => `${cx},${cy}`;
+  const buckets = new Map<string, number[]>();
+  const cellOf = (e: number): [number, number] => {
+    const r = rowOf(e);
+    return tol > 0
+      ? [Math.floor((x[r] as number) / cell), Math.floor((y[r] as number) / cell)]
+      : [x[r] as number, y[r] as number];
+  };
+  for (let e = 0; e < pieces.length * 2; e++) {
+    const [cx, cy] = cellOf(e);
+    const k = key(cx, cy);
+    const list = buckets.get(k);
+    if (list) list.push(e);
+    else buckets.set(k, [e]);
+  }
+  const partner = new Int32Array(pieces.length * 2).fill(-1);
+  for (let e = 0; e < partner.length; e++) {
+    if (partner[e] !== -1) continue;
+    const [cx, cy] = cellOf(e);
+    const r = rowOf(e);
+    let best = -1;
+    let bestDistance = Infinity;
+    const reach = tol > 0 ? 1 : 0;
+    for (let dx = -reach; dx <= reach; dx++)
+      for (let dy = -reach; dy <= reach; dy++) {
+        for (const o of buckets.get(key(cx + dx, cy + dy)) ?? []) {
+          if (o >> 1 === e >> 1 || partner[o] !== -1) continue;
+          const q = rowOf(o);
+          if (!near(r, q)) continue;
+          const d = Math.hypot((x[r] as number) - (x[q] as number), (y[r] as number) - (y[q] as number));
+          if (d < bestDistance) {
+            bestDistance = d;
+            best = o;
+          }
+        }
+      }
+    if (best !== -1) {
+      partner[e] = best;
+      partner[best] = e;
+    }
+  }
+
+  const used = new Uint8Array(pieces.length);
+  const outX: number[] = [];
+  const outY: number[] = [];
+  const closed: boolean[] = [];
+  // walk from endpoint `entry` of a piece through to its other end, then on to that end's partner
+  const walk = (entry: number, loop: boolean) => {
+    if (closed.length > 0) {
+      outX.push(Number.NaN);
+      outY.push(Number.NaN);
+    }
+    const first = outX.length;
+    let e = entry;
+    while (e !== -1 && used[e >> 1] === 0) {
+      used[e >> 1] = 1;
+      const [a, b] = pieces[e >> 1] as [number, number];
+      const step = e & 1 ? -1 : 1;
+      const from = e & 1 ? b : a;
+      const to = e & 1 ? a : b;
+      // the first row of a later piece duplicates the row already written
+      for (let r = outX.length === first ? from : from + step; r !== to + step; r += step) {
+        outX.push(x[r] as number);
+        outY.push(y[r] as number);
+      }
+      e = partner[e ^ 1] as number;
+    }
+    if (loop) {
+      outX[outX.length - 1] = outX[first] as number;
+      outY[outY.length - 1] = outY[first] as number;
+    }
+    closed.push(loop);
+  };
+  for (let p = 0; p < pieces.length; p++) {
+    if (used[p] === 0 && partner[2 * p] === -1) walk(2 * p, false);
+    else if (used[p] === 0 && partner[2 * p + 1] === -1) walk(2 * p + 1, false);
+  }
+  for (let p = 0; p < pieces.length; p++) if (used[p] === 0) walk(2 * p, true);
+  return {
+    polylines: { x: Float64Array.from(outX), y: Float64Array.from(outY) },
+    polylineCount: closed.length,
+    closed,
   };
 }

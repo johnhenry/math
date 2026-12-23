@@ -17,6 +17,8 @@ export {
   type GradientField,
   type Grid2Options,
   type ImplicitCurve,
+  type JoinedCurve,
+  joinSegments,
   sampleContours,
   sampleGradient,
   sampleImplicit,
