@@ -5,6 +5,7 @@
  * limits, LaTeX rendering, and numeric evaluation.
  */
 import { FUNC_DERIVATIVE_RULES } from "./differentiation-rules.ts";
+import { enclosingDouble, Interval } from "./Interval.ts";
 import { MatrixMath } from "./MatrixMath.ts";
 import { Numerical } from "./Numerical.ts";
 import { Rational } from "./Rational.ts";
@@ -865,6 +866,34 @@ export class Symbolic {
     return evalExprOverStructure(e, structure, env);
   }
 
+  /**
+   * Evaluates `expr` over {@link Interval} arithmetic: every variable is bound
+   * to an interval, and the result encloses the value of `expr` at every point
+   * of that box. Outward rounding is `Interval`'s own.
+   *
+   * - `+`, `-`, `*`, `/` and unary minus use the `Interval` methods. Dividing by
+   *   an interval that contains zero throws (there is no unbounded result).
+   * - `base^n` with a literal integer `n` uses `Interval.pow`, so `x^2` over
+   *   `[-1, 1]` is `[0, 1]`; `x*x` is the wider `[-1, 1]`, because the two
+   *   factors are treated as independent. A negative `n` is the reciprocal of
+   *   the positive power. Any other exponent is `exp(exponent * ln(base))` and
+   *   needs a base that is positive on the whole interval (use `sqrt(x)`, not
+   *   `x^(1/2)`, for a base that reaches 0).
+   * - `sin`, `cos`, `exp`, `ln`, `sqrt` and `abs` use the `Interval` methods;
+   *   `sqrt` and `ln` throw outside their domain.
+   * - An integer constant is a point. Any other constant (`0.1`, `pi`, `e`) is
+   *   widened by one ULP each side, so the interval contains the number that
+   *   was written and not only the double nearest to it.
+   *
+   * Throws for anything with no interval form here: every other function
+   * (`tan`, `atan2`, ...), comparisons, `piecewise`, `sum`, `product`, a
+   * constant that is not finite, and a variable with no interval in `env`.
+   */
+  static evaluateInterval(expr: Expr | string, env: Record<string, Interval> = {}): Interval {
+    const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
+    return evalExprInterval(e, env);
+  }
+
   static toString(expr: Expr | string): string {
     return render(typeof expr === "string" ? Symbolic.parse(expr) : expr, 0);
   }
@@ -876,6 +905,10 @@ export class Symbolic {
    * Refuses nodes with no shader form (`sum`, `product`, `erf`, `gcd`, `lcm`, and anything
    * not closed under the complex numbers in complex mode) with a `ShaderUnsupportedError`.
    * Shader `pow` of a negative base with a non-integer exponent is undefined, unlike JS `NaN`.
+   * `round(x)` is emitted as `floor(x + 0.5)` so `.5` ties go toward +Infinity as in
+   * `Math.round`. Complex `exp`/`sinh`/`cosh` overflow 32-bit floats once the real part
+   * passes about 88.7 in magnitude, and complex `sin`/`cos` once the imaginary part does
+   * (about 709.8 in JavaScript); nothing is range-reduced.
    */
   static toGLSL(expr: Expr | string, options: ShaderOptions = {}): ShaderResult {
     return compileShader(typeof expr === "string" ? Symbolic.parse(expr) : expr, "glsl", options);
@@ -3426,6 +3459,92 @@ function evalExprOverStructure<T>(e: Expr, structure: Structure<T>, env: Record<
       throw new Error("sum (Σ) has no general meaning over this structure");
     case "product":
       throw new Error("product (Π) has no general meaning over this structure");
+  }
+}
+
+/** The value of a literal integer exponent (`3`, `-2`, `-(2)`), or `undefined` for anything else. */
+function literalInteger(e: Expr): number | undefined {
+  if (e.type === "const") return Number.isSafeInteger(e.value) ? e.value : undefined;
+  if (e.type === "neg") {
+    const inner = literalInteger(e.arg);
+    return inner === undefined ? undefined : -inner;
+  }
+  return undefined;
+}
+
+/**
+ * `base.pow(n)`, with the lower bound of an even power held at 0: a square is
+ * never negative, but `Interval.pow` rounds every bound outward, which turns
+ * an exact 0 into `-Number.MIN_VALUE`.
+ */
+function intervalIntegerPower(base: Interval, n: number): Interval {
+  const power = base.pow(n);
+  return n > 0 && n % 2 === 0 && power.lo < 0 ? new Interval(0, power.hi) : power;
+}
+
+const noIntervalForm = (what: string): Error => new Error(`${what} has no interval form`);
+
+function evalExprInterval(e: Expr, env: Record<string, Interval>): Interval {
+  switch (e.type) {
+    case "const":
+      if (!Number.isFinite(e.value)) throw noIntervalForm(`The constant ${e.value}`);
+      return Number.isSafeInteger(e.value) ? Interval.point(e.value) : enclosingDouble(e.value);
+    case "var": {
+      const value = env[e.name];
+      if (value === undefined) throw new Error(`No interval bound for "${e.name}"`);
+      return value;
+    }
+    case "add":
+      return evalExprInterval(e.left, env).add(evalExprInterval(e.right, env));
+    case "sub":
+      return evalExprInterval(e.left, env).subtract(evalExprInterval(e.right, env));
+    case "mul":
+      return evalExprInterval(e.left, env).multiply(evalExprInterval(e.right, env));
+    case "div":
+      return evalExprInterval(e.left, env).divide(evalExprInterval(e.right, env));
+    case "pow": {
+      const base = evalExprInterval(e.base, env);
+      const n = literalInteger(e.exp);
+      if (n !== undefined) {
+        const power = intervalIntegerPower(base, Math.abs(n));
+        return n >= 0 ? power : Interval.point(1).divide(power);
+      }
+      if (!(base.lo > 0)) {
+        throw new Error("Interval pow with an exponent that is not a literal integer requires a positive base");
+      }
+      return evalExprInterval(e.exp, env).multiply(base.log()).exp();
+    }
+    case "neg":
+      return evalExprInterval(e.arg, env).negate();
+    case "func": {
+      const arg = evalExprInterval(e.arg, env);
+      switch (e.name) {
+        case "sin":
+          return arg.sin();
+        case "cos":
+          return arg.cos();
+        case "exp":
+          return arg.exp();
+        case "ln":
+          return arg.log();
+        case "sqrt":
+          return arg.sqrt();
+        case "abs":
+          return arg.abs();
+        default:
+          throw noIntervalForm(`"${e.name}"`);
+      }
+    }
+    case "call2":
+      throw noIntervalForm(`"${e.name}"`);
+    case "cmp":
+      throw noIntervalForm(`A comparison ("${e.op}")`);
+    case "piecewise":
+      throw noIntervalForm("piecewise");
+    case "sum":
+      throw noIntervalForm("sum (Σ)");
+    case "product":
+      throw noIntervalForm("product (Π)");
   }
 }
 

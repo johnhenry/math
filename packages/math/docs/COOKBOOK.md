@@ -382,6 +382,29 @@ Symbolic.evaluateExact("x+1/2", { x: new Rational(1n, 2n) }).toString(); // => "
 Symbolic.evaluateOverStructure("3+5", Structure.integersModulo(7)); // => 1
 ```
 
+`Symbolic.evaluateInterval` evaluates over `Interval` arithmetic: bind each variable to an interval and the
+result encloses the expression's value at every point of that box. A literal integer power is tight, and
+`sin`, `cos`, `exp`, `ln`, `sqrt` and `abs` are supported.
+
+```ts
+import { Interval, Symbolic } from "@johnhenry/math";
+
+// x^2 over [-1, 1] is [0, 1] (to one rounding step); written as x*x it is the wider [-1, 1]:
+const square = Symbolic.evaluateInterval("x^2", { x: Interval.of(-1, 1) });
+square.lo; // => 0
+square.hi < 1 + 1e-12; // => true
+
+// A box that cannot contain a point of the curve x^2 + y^2 = 1 has an enclosure that excludes 0:
+Symbolic.evaluateInterval("x^2 + y^2 - 1", { x: Interval.of(2, 3), y: Interval.of(-1, 1) }).contains(0); // => false
+
+Symbolic.evaluateInterval("sin(x)", { x: Interval.of(0, Math.PI) }).contains(1); // => true
+```
+
+What it does not do: dividing by an interval that contains zero throws (there is no unbounded result);
+`tan`, `atan2` and every other function, comparisons, `piecewise`, `sum` and `product` throw; an exponent
+that is not a literal integer needs a base that is positive on the whole interval. The enclosure is sound
+but not always tight: a variable that appears more than once is treated as independent at each place.
+
 ### Compile to a shader
 
 `Symbolic.toGLSL` / `Symbolic.toWGSL` turn an expression into shader source. Real mode is `float` / `f32`;
@@ -403,6 +426,21 @@ c.source.includes("vec2 f(vec2 z)"); // => true
 Unsupported nodes (`sum`, `product`, `erf`, `gcd`, `lcm`, and anything with no complex form in complex mode)
 throw `ShaderUnsupportedError`. Shader `pow` of a negative base with a non-integer exponent is undefined,
 where JavaScript gives `NaN`.
+
+Two more places where 32-bit shader floats and `Symbolic.evaluate` differ:
+
+- `round(x)` is emitted as `floor(x + 0.5)`, so a `.5` tie goes toward +Infinity as in `Math.round` (the
+  builtin `round` is implementation-defined on ties in GLSL and rounds ties to even in WGSL).
+- Complex `exp`, `sinh` and `cosh` overflow to infinity once the real part passes about 88.7 in magnitude,
+  and complex `sin` and `cos` once the imaginary part does; JavaScript's limit is about 709.8. Nothing is
+  range-reduced, so keep the plotted domain inside the limit or clamp before calling.
+
+```ts
+import { Symbolic } from "@johnhenry/math";
+
+Symbolic.toGLSL("round(x)").expression; // => "floor(x + 0.5)"
+Symbolic.toWGSL("round(x)").expression; // => "floor(x + 0.5)"
+```
 
 ## Multivariable calculus
 

@@ -4,6 +4,21 @@
  * Output is deterministic (no timestamps, ids or hash ordering): the same tree
  * and options always give the same strings, so callers can golden-test them
  * and cache compiled programs by source text.
+ *
+ * Shader floats are 32-bit, so results differ from `Symbolic.evaluate` (64-bit)
+ * beyond rounding in two documented places:
+ *
+ * - `round(x)` is emitted as `floor(x + 0.5)`, which matches `Math.round` on
+ *   `.5` ties (toward +Infinity). In `f32` the sum `x + 0.5` is itself rounded,
+ *   so the largest float below 0.5 and odd integers of magnitude 2^23 or more
+ *   can come out one higher than `Math.round` gives.
+ * - Complex `exp`, `sin`, `cos`, `sinh`, `cosh` (and `tan`, `tanh`, and powers
+ *   that go through `mx_cexp`) call `exp`, `sinh` or `cosh` of one component:
+ *   the real part for `exp`, `sinh`, `cosh`, the imaginary part for `sin`,
+ *   `cos`. Those overflow to infinity in `f32` once that component passes about
+ *   88.7 in magnitude (`ln` of the largest `f32`); in 64-bit JavaScript the
+ *   limit is about 709.8. No range reduction is applied: past the limit the
+ *   result is infinite or NaN, so keep the domain inside it or clamp first.
  */
 import type { Expr } from "./Symbolic.ts";
 
@@ -608,10 +623,13 @@ function funcReal(name: string, a: string, c: Ctx): string {
     case "sign":
     case "floor":
     case "ceil":
-    case "round":
     case "trunc":
     case "log2":
       return `${name}(${a})`;
+    case "round":
+      // Not the builtin: GLSL leaves round() of a .5 tie to the implementation and WGSL rounds
+      // ties to even, while Symbolic.evaluate uses Math.round (ties toward +Infinity).
+      return `floor(${a} + 0.5)`;
     case "ln":
       return `log(${a})`;
     case "log10":

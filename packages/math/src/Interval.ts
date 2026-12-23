@@ -33,6 +33,16 @@ function outward(x: Interval): Interval {
 }
 
 /**
+ * The interval one ULP either side of `x`: it contains every real number that
+ * rounds to the double `x`, so it encloses the decimal a literal such as `0.1`
+ * was written as, or `pi` for `Math.PI`. Not part of the package's public
+ * exports; `Symbolic.evaluateInterval` uses it for non-integer constants.
+ */
+export function enclosingDouble(x: number): Interval {
+  return new Interval(nextDown(x), nextUp(x));
+}
+
+/**
  * Interval — rigorous interval arithmetic `[lo, hi]`. Operations return an
  * interval guaranteed to contain every result of the corresponding operation on
  * any pair of members, so a final interval bounds the true answer despite
