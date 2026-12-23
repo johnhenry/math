@@ -18,6 +18,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 - `@johnhenry/combinatorics`: a very large `r`/`n` yields nothing (limit `2**24`) instead of crashing the process; the
   `dependentProduct` README example type-checks under `--strict`.
 
+All of the above: #178.
+
 ## Released up to 2026-12-20
 
 The entries below are already on npm; each package's own `CHANGELOG.md` says in which version.
