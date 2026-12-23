@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runsOf, sampleContours, sampleGradient, sampleImplicit } from "../src/index.ts";
+import { joinSegments, runsOf, sampleContours, sampleGradient, sampleImplicit } from "../src/index.ts";
 
 const D = { min: -2, max: 2 };
 
@@ -122,4 +122,93 @@ test("sampleImplicit: saddle cell with a negative centre cuts off the two positi
   const nearTR = segs.filter((s) => s.every(([x, y]) => (x as number) >= 0.5 && (y as number) >= 0.5));
   assert.equal(nearBL.length, 1);
   assert.equal(nearTR.length, 1);
+});
+
+test("joinSegments: a circle becomes one closed polyline that visits every segment once (#113)", () => {
+  const c = sampleImplicit((x, y) => x * x + y * y - 1, D, D, { grid: 40 });
+  const j = joinSegments(c.segments);
+  assert.equal(j.polylineCount, 1);
+  assert.deepEqual(j.closed, [true]);
+  const runs = runsOf(j.polylines);
+  assert.equal(runs.length, 1);
+  const [start, end] = runs[0] as [number, number];
+  // the circle passes through grid nodes (e.g. (1, 0) and (0.6, 0.8)); marching squares emits a segment of
+  // rounding-error length there, which joining drops
+  let tiny = 0;
+  for (let s = 0; s < c.segmentCount; s++) {
+    const dx = (c.segments.x[3 * s] as number) - (c.segments.x[3 * s + 1] as number);
+    const dy = (c.segments.y[3 * s] as number) - (c.segments.y[3 * s + 1] as number);
+    if (Math.hypot(dx, dy) < 1e-12) tiny++;
+  }
+  assert.ok(tiny > 0);
+  assert.equal(end - start, c.segmentCount - tiny + 1);
+  assert.equal(j.polylines.x[start], j.polylines.x[end - 1]);
+  assert.equal(j.polylines.y[start], j.polylines.y[end - 1]);
+  let turned = 0; // total angle swept about the origin: one full turn, so the points are in order round the circle
+  for (let k = start + 1; k < end; k++) {
+    const a = Math.atan2(j.polylines.y[k - 1] as number, j.polylines.x[k - 1] as number);
+    const b = Math.atan2(j.polylines.y[k] as number, j.polylines.x[k] as number);
+    let d = b - a;
+    if (d > Math.PI) d -= 2 * Math.PI;
+    if (d < -Math.PI) d += 2 * Math.PI;
+    assert.ok(Math.abs(d) < 0.2, "consecutive points are neighbours");
+    turned += d;
+    assert.ok(Math.abs(Math.hypot(j.polylines.x[k] as number, j.polylines.y[k] as number) - 1) < 5e-3);
+  }
+  assert.ok(Math.abs(Math.abs(turned) - 2 * Math.PI) < 1e-9);
+});
+
+test("joinSegments: two disjoint circles give two loops; an open curve stays open, end to end", () => {
+  const two = sampleImplicit((x, y) => ((x - 1) ** 2 + y * y - 0.25) * ((x + 1) ** 2 + y * y - 0.25), D, D, {
+    grid: 64,
+  });
+  const j = joinSegments(two.segments);
+  assert.equal(j.polylineCount, 2);
+  assert.deepEqual(j.closed, [true, true]);
+  assert.equal(runsOf(j.polylines).length, 2);
+  const x = j.polylines.x;
+  assert.ok(!Number.isNaN(x[0] as number) && !Number.isNaN(x[x.length - 1] as number));
+
+  const line = sampleImplicit((x, y) => y - 0.3 * x - 0.1, D, D, { grid: 16 });
+  const l = joinSegments(line.segments);
+  assert.equal(l.polylineCount, 1);
+  assert.deepEqual(l.closed, [false]);
+  const ends = [l.polylines.x[0] as number, l.polylines.x[l.polylines.x.length - 1] as number].sort((a, b) => a - b);
+  assert.deepEqual(ends, [-2, 2]);
+  for (let k = 1; k < l.polylines.x.length; k++) {
+    const step = (l.polylines.x[k] as number) - (l.polylines.x[k - 1] as number);
+    assert.ok(step * ((l.polylines.x[1] as number) - (l.polylines.x[0] as number)) > 0, "x runs one way");
+  }
+});
+
+test("joinSegments: tolerance decides what joins; pieces are reversed as needed; empty and bad input", () => {
+  // three pieces head to tail, the middle one stored backwards, with a 1e-3 mismatch at the second joint
+  const nan = Number.NaN;
+  const s = {
+    x: Float64Array.from([0, 1, nan, 2, 1, nan, 2.001, 3]),
+    y: Float64Array.from([0, 0, nan, 0, 0, nan, 0, 0]),
+  };
+  const strict = joinSegments(s, 0);
+  assert.equal(strict.polylineCount, 2);
+  assert.deepEqual([...strict.polylines.x], [0, 1, 2, nan, 2.001, 3]);
+  const loose = joinSegments(s, 0.01);
+  assert.equal(loose.polylineCount, 1);
+  assert.deepEqual([...loose.polylines.x], [0, 1, 2, 3]);
+  assert.deepEqual(loose.closed, [false]);
+  assert.equal(joinSegments(s).polylineCount, 2, "default tolerance is far below 1e-3 of the extent");
+
+  const empty = joinSegments({ x: new Float64Array(0), y: new Float64Array(0) });
+  assert.equal(empty.polylineCount, 0);
+  assert.equal(empty.polylines.x.length, 0);
+  assert.throws(() => joinSegments(s, -1), RangeError);
+  assert.throws(() => joinSegments(s, Number.NaN), RangeError);
+});
+
+test("joinSegments: each contour level joins on its own", () => {
+  const c = sampleContours((x, y) => x * x + y * y, D, D, { grid: 40, levels: [1, 2.25] });
+  for (const curve of c.curves) {
+    const j = joinSegments(curve.segments);
+    assert.equal(j.polylineCount, 1);
+    assert.deepEqual(j.closed, [true]);
+  }
 });
