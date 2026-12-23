@@ -172,3 +172,16 @@ test("toGLSL: reserved words and builtins are refused as variable and function n
   }
   assert.doesNotThrow(() => glsl("t", { variables: ["t"], functionName: "domainColor" }));
 });
+
+test("#119 round is emitted as floor(x + 0.5), which is what Math.round computes", () => {
+  // GLSL leaves round() of a .5 tie to the implementation and WGSL rounds ties to even;
+  // Symbolic.evaluate uses Math.round (ties toward +Infinity).
+  assert.equal(glsl("round(x)").expression, "floor(x + 0.5)");
+  assert.equal(Symbolic.toWGSL("round(x)").expression, "floor(x + 0.5)");
+  assert.equal(glsl("round(x / 2) * 2").expression, "(floor((x / 2.0) + 0.5) * 2.0)");
+  assert.throws(() => glsl("round(z)", { complex: true }), /over complex/);
+  // The emitted formula and Symbolic.evaluate agree, ties included.
+  for (const x of [-2.5, -1.5, -0.5, -0.2, 0, 0.5, 1.5, 2.5, 2.4999, 1e6 + 0.5]) {
+    assert.equal(Math.floor(x + 0.5), Symbolic.evaluate("round(x)", { x }) + 0, `x = ${x}`);
+  }
+});
