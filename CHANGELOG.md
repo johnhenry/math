@@ -7,6 +7,23 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ## [Unreleased]
 
+### Fixed
+
+- `@johnhenry/math`: `Rational.fromNumber` with the default limit (and so `Symbolic.evaluateExact`) no longer turns a tiny
+  non-zero value such as `1e-7` into 0 (#107). `solveOdeClosedForm("2*y", ...)` and other `dy/dx = a*y + b` inputs, and
+  `integrate` of `c/(b*x + c0)`, no longer produce `NaN` (#125). `simplify` documents that constants are folded as floats (#110).
+- `@johnhenry/iteration`: `prefetchAsync`, `AsyncChannel`'s `limit` and `mapConcurrentAsync`'s `concurrency` throw a
+  `RangeError` for invalid values; `withEmitter` accepts an `EventTarget`; error events are described instead of becoming
+  `[object Event]`.
+- `@johnhenry/combinatorics`: a very large `r`/`n` yields nothing (limit `2**24`) instead of crashing the process; the
+  `dependentProduct` README example type-checks under `--strict`.
+
+All of the above: #178.
+
+## Released up to 2026-12-20
+
+The entries below are already on npm; each package's own `CHANGELOG.md` says in which version.
+
 ### Added
 
 - New package `@johnhenry/combinatorics`: `product` (tuple-typed, lazy first input), `diagonalProduct`, `dependentProduct`,

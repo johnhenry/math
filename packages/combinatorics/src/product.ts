@@ -1,4 +1,4 @@
-import { assertIterable, bufferByIdentity, closeAll, toPool, validR } from "./internal.ts";
+import { assertIterable, bufferByIdentity, closeAll, MAX_TUPLE, toPool, validR } from "./internal.ts";
 
 /** Odometer over already-buffered pools. Last pool varies fastest. Iterative, fresh tuple per yield. */
 function* productOfPools<T>(pools: ReadonlyArray<ReadonlyArray<T>>): Generator<T[]> {
@@ -129,9 +129,9 @@ function openFirst(first: Iterable<unknown>): Iterator<unknown> {
  * with replacement (`product(input, input, ..., input)`, `n` times). Last position
  * varies fastest. `n = 0` yields one empty tuple. An invalid `n` (negative,
  * non-integer, `NaN`, `Infinity`, not a number, ...) yields nothing, like an
- * invalid `r` elsewhere in this package, and so does an `n` above `2**32 - 1`
- * (a tuple that long cannot be an array; a documented practical limit, not a
- * throw). An empty input with `n > 0` yields nothing at once. The input is
+ * invalid `r` elsewhere in this package, and so does an `n` above `2**24`
+ * (building a much longer tuple can abort the process; a documented practical
+ * limit, not a throw). An empty input with `n > 0` yields nothing at once. The input is
  * buffered once.
  *
  * This replaces Python's `product(x, repeat=n)`; an options bag would be
@@ -139,7 +139,7 @@ function openFirst(first: Iterable<unknown>): Iterator<unknown> {
  */
 export function* cartesianPower<T>(input: Iterable<T>, n: number): Generator<T[]> {
   const pool = toPool(input);
-  if (!validR(n)) return;
+  if (!validR(n) || n > MAX_TUPLE) return;
   if (n > 0 && pool.length === 0) return;
   yield* productOfPools(new Array<T[]>(n).fill(pool));
 }

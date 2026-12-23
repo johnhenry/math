@@ -100,9 +100,9 @@ into a single group.
 
 `product`, `permutations`, `combinations`, and `combinationsWithReplacement`
 are no longer part of this package, and the `Async` variants were dropped.
-They are in [`@johnhenry/combinatorics`](../../../combinatorics) (`packages/combinatorics` in this repository,
-published on npm). The `Combinatorics.product`, `.permutations`, `.combinations` and
-`.combinationsWithReplacement` statics in `@johnhenry/math` are deprecated and are being removed in
+They are in [`@johnhenry/combinatorics`](https://opensource.johnhenry.me/combinatorics/guide/) (`packages/combinatorics`
+in this repository, published on npm). The `Combinatorics.product`, `.permutations`, `.combinations` and
+`.combinationsWithReplacement` statics in `@johnhenry/math` were removed in
 `@johnhenry/math` 0.4.0; the counting functions (`Combinatorics.factorial`, `binomial`, ...) stay there.
 
 They are inherently "materialize fully, then compute" algorithms, as in
@@ -169,8 +169,10 @@ over time.
   `starmapSync(fn, iterableOfArgArrays)`) take the function first, as
   Python's `takewhile` and `starmap` do, but the order is not uniform.
 - **Currying**: the *transducer* functions in `@johnhenry/iteration/transducers`
-  (`map`, `filter`, `take`, `drop`, `reject`, `group`, `accumulate`) are
-  curried factories meant for composition inside `transduceSync`/
+  (`map`, `filter`, `take`, `drop`, `reject`, `group`, `accumulate`, `takeWhile`,
+  `dropWhile`, `flatMap`, `dedupe`, `distinct`, `enumerate`, `scan`, `interpose`,
+  `partitionBy`, `window`, `tap`, and `cat`, which is a ready-made transducer rather
+  than a factory) are mostly curried factories meant for composition inside `transduceSync`/
   `transduceAsync` — a different shape from the flat itertools-parity
   functions above, and closer to Clojure's transducers than to Python's
   itertools. Don't expect `map(fn)(iterable)` to work the way

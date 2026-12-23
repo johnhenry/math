@@ -1920,3 +1920,44 @@ test("default grammar is pinned: strict inputs parse to the same trees with opti
     assert.throws(() => Symbolic.parse(bad), undefined, bad);
   }
 });
+
+test("solveOdeClosedForm solves dy/dx = a*y + b without NaN (issue #125)", () => {
+  const cases: Array<[string, number, number, (x: number) => number]> = [
+    ["2*y", 0, 1, (x) => Math.exp(2 * x)],
+    ["0.5*y", 0, 1, (x) => Math.exp(x / 2)],
+    ["y/2", 0, 1, (x) => Math.exp(x / 2)],
+    ["3*y", 0, 1, (x) => Math.exp(3 * x)],
+    ["-y", 0, 1, (x) => Math.exp(-x)],
+    ["2*y + 0*x", 0, 1, (x) => Math.exp(2 * x)],
+    ["-3*y", 0, -2, (x) => -2 * Math.exp(-3 * x)],
+    ["y + 1", 0, -3, (x) => -2 * Math.exp(x) - 1],
+    ["2*y + 1", 1, 4, (x) => 4.5 * Math.exp(2 * (x - 1)) - 0.5],
+    ["1 - y", 0, 3, (x) => 1 + 2 * Math.exp(-x)],
+  ];
+  for (const [dydx, x0, y0, exact] of cases) {
+    const r = Symbolic.solveOdeClosedForm(dydx, x0, y0);
+    assert.equal(r.explicit, true, dydx);
+    for (const x of [x0, x0 + 0.5, x0 + 1]) {
+      const got = Symbolic.evaluate(r.y as Parameters<typeof Symbolic.evaluate>[0], { x });
+      assert.ok(Math.abs(got - exact(x)) < 1e-9 * Math.max(1, Math.abs(exact(x))), `${dydx} at x=${x}: got ${got}`);
+    }
+  }
+});
+
+test("integrate c/(b*x + c0) is a logarithm, not NaN (issue #125)", () => {
+  for (const [integrand, exact] of [
+    ["1/(2*x)", (x: number) => Math.log(Math.abs(x)) / 2],
+    ["1/(2*x + 1)", (x: number) => Math.log(Math.abs(2 * x + 1)) / 2],
+    ["3/(1 - x)", (x: number) => -3 * Math.log(Math.abs(1 - x))],
+  ] as const) {
+    const F = Symbolic.integrate(integrand, "x");
+    const rise = Symbolic.evaluate(F, { x: 3 }) - Symbolic.evaluate(F, { x: 2 });
+    assert.ok(Math.abs(rise - (exact(3) - exact(2))) < 1e-9, `${integrand}: got ${Symbolic.toString(F)}`);
+  }
+});
+
+test("simplify, expand and factor fold rational constants as floats, as documented (issue #110)", () => {
+  assert.equal(Symbolic.toString(Symbolic.simplify("x/3 + 1/7")), "x/3 + 0.14285714285714285");
+  assert.equal(Symbolic.toString(Symbolic.expand("(x+1/2)^2")), "x^2 + x + 0.25");
+  assert.equal(Symbolic.toString(Symbolic.factor("x^2-1/4", "x")), "(x - 0.5)*(x + 0.5)");
+});

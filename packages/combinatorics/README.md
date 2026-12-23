@@ -8,7 +8,7 @@ order. Pure ESM, zero runtime dependencies, `product` is typed as a tuple.
 npm install @johnhenry/combinatorics
 ```
 
-Requires Node.js >= 26 (the `engines` field). Part of the [`@johnhenry/math` family](https://github.com/johnhenry/math); it is the home of the generators that `@johnhenry/math` exposes as the deprecated `Combinatorics.*` statics (see "Migrating from `Combinatorics.*`").
+Requires Node.js >= 26 (the `engines` field). Part of the [`@johnhenry/math` family](https://github.com/johnhenry/math); it is the home of the generators that `@johnhenry/math` exposed as `Combinatorics.*` statics before 0.4.0 (see "Migrating from `Combinatorics.*`").
 
 **CommonJS:** `require("@johnhenry/combinatorics")` works (the entry and every subpath) through Node's `require(esm)`: the package is ESM-only and ships no CJS build, so it can be `require()`d only because none of its modules uses top-level `await`. Any entry point that did would throw `ERR_REQUIRE_ASYNC_MODULE`.
 
@@ -68,8 +68,11 @@ integer, `>= 0` and at most `2**32 - 1` (`-0` counts as 0). Anything else (`-1`,
 `NaN`, `Infinity`, `"2"`, `2n`, `undefined` where `r` is required) yields an empty
 sequence: it never throws and never loops. `permutations` alone treats `undefined`/`null` as
 "full length". For `permutations` and `combinations`, `r` greater than the input length is
-also empty. The upper limit is practical: a tuple longer than an array can be cannot be
-built, so a larger `r` is answered with nothing rather than a throw, and an empty input with
+also empty. `cartesianPower` and `combinationsWithReplacement` (where `r` is not bounded by the
+input) also have a practical limit of `2**24`: building much longer tuples can abort the whole
+process with an out-of-memory error that no `try` can catch, so a larger `r` yields nothing
+(`nthCombinationWithReplacement` returns `undefined`) rather than throwing. The counting
+functions are not limited this way. An empty input with
 `r > 0` is answered at once whatever `r` is (`cartesianPower([], 1e8)` is instant). This
 differs on purpose from Python, which raises for a negative `r`: there are no objects of that
 size, so the enumerator answers "none".
@@ -130,14 +133,17 @@ import { dependentProduct } from "@johnhenry/combinatorics";
 // [[1,2],[1,3],[2,3]]                                  Generator<[number, number]>
 
 // valid sizes per colour: the size list depends on the colour
-const sizes = { red: ["S", "M"], blue: ["L"], green: [] };
-[...dependentProduct(Object.keys(sizes), (c) => sizes[c], (_c, s) => [s + "!"])];
+const sizes: Record<string, string[]> = { red: ["S", "M"], blue: ["L"], green: [] };
+[...dependentProduct(Object.keys(sizes), (c) => sizes[c]!, (_c, s) => [s + "!"])];
 // [["red","S","S!"],["red","M","M!"],["blue","L","L!"]]   (green is pruned)
 ```
 
 - **Pruning.** A maker returning an empty iterable cuts that whole subtree, so backtracking
   searches (N-queens style: each maker returns only the safe columns) never visit dead
-  branches. See `examples/08-lazy-and-dependent.mjs` in the repository's root `examples/` folder (it is not part of the npm package).
+  branches. See
+  [`examples/08-lazy-and-dependent.mjs`](https://github.com/johnhenry/math/blob/main/examples/08-lazy-and-dependent.mjs)
+  (and [`examples/07-combinatorics.mjs`](https://github.com/johnhenry/math/blob/main/examples/07-combinatorics.mjs) for the
+  enumerators and counts); the examples are in the repository, not in the npm package.
 - **Depth first and lazy at every level.** Only the iterators on the current path are open;
   nothing is buffered, makers run only when their prefix is reached. Iterative with an
   explicit stack, so depth is not limited by the call stack. `dependentProduct(first)` with
@@ -254,8 +260,9 @@ instant).
 
 ## Migrating from `Combinatorics.*` in `@johnhenry/math`
 
-`product`, `permutations`, `combinations` and `combinationsWithReplacement` also exist as
-`Combinatorics.*` statics in `@johnhenry/math`, where they are deprecated and will be removed.
+Before 0.4.0, `@johnhenry/math` also had `product`, `permutations`, `combinations` and
+`combinationsWithReplacement` as `Combinatorics.*` statics. They were deprecated and then removed in
+`@johnhenry/math` 0.4.0.
 The numeric counting functions of math's `Combinatorics` (`binomial`, `permutationsCount`) have
 exact `bigint` counterparts here. Everything else on `Combinatorics` (`bell`, `partitionCount`,
 `derangements`, Stirling numbers, ...) stays in `@johnhenry/math`.

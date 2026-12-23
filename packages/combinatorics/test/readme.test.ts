@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
@@ -70,4 +72,34 @@ test("the README does not point at an examples file that is not in the repositor
     const url = new URL(`../../../examples/${m[1]}`, import.meta.url);
     assert.doesNotThrow(() => readFileSync(url), `examples/${m[1]} missing at the repository root`);
   }
+});
+
+test("the README dependentProduct example type-checks under --strict", () => {
+  const block = [...readme.matchAll(/```ts\n([\s\S]*?)```/g)]
+    .map((m) => m[1] as string)
+    .find((code) => code.includes("const sizes"));
+  assert.ok(block);
+  // A virtual module next to this file, so the package's own source is what the example resolves to.
+  const file = fileURLToPath(new URL("./readme-example.virtual.ts", import.meta.url));
+  const source = block.replace(`"${NAME}"`, '"../src/index.ts"');
+  const options: ts.CompilerOptions = {
+    strict: true,
+    noEmit: true,
+    target: ts.ScriptTarget.ES2023,
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    allowImportingTsExtensions: true,
+    skipLibCheck: true,
+  };
+  const host = ts.createCompilerHost(options);
+  const { fileExists, readFile, getSourceFile } = host;
+  host.fileExists = (name) => name === file || fileExists(name);
+  host.readFile = (name) => (name === file ? source : readFile(name));
+  host.getSourceFile = (name, version, ...rest) =>
+    name === file ? ts.createSourceFile(name, source, version, true) : getSourceFile(name, version, ...rest);
+  const diagnostics = ts.getPreEmitDiagnostics(ts.createProgram([file], options, host));
+  assert.deepStrictEqual(
+    diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")),
+    [],
+  );
 });

@@ -40,8 +40,8 @@ export const mapConcurrentAsync = async function* <In, Out>(
   iterable: AsyncIterable<In> | Iterable<In>,
   { concurrency, ordered = true, signal }: MapConcurrentOptions,
 ): AsyncGenerator<Out> {
-  if (!(typeof concurrency === "number" && concurrency >= 1)) {
-    throw new RangeError("mapConcurrentAsync: concurrency must be >= 1");
+  if (!(concurrency === Infinity || (Number.isInteger(concurrency) && concurrency >= 1))) {
+    throw new RangeError("mapConcurrentAsync: concurrency must be >= 1 and an integer (or Infinity)");
   }
   throwIfAborted(signal);
   const it = getIterator(iterable);
@@ -135,7 +135,9 @@ export const mapConcurrentAsync = async function* <In, Out>(
  * Eagerly pull up to `n` items ahead of the consumer into a bounded
  * buffer, so a slow consumer overlaps with a slow producer. `n <= 0`
  * degenerates to plain iteration. Early consumer exit (or an error)
- * closes the source via `return()`.
+ * closes the source via `return()`. Any other `n` that is not an integer
+ * (`NaN`, `Infinity`, `1.5`, `"2"`, `undefined`) throws a `RangeError` on the
+ * first `next()`.
  * @kind function
  * @name prefetchAsync
  */
@@ -146,6 +148,9 @@ export const prefetchAsync = async function* <T>(
   if (n <= 0) {
     yield* iterable;
     return;
+  }
+  if (!Number.isInteger(n)) {
+    throw new RangeError("prefetchAsync: n must be an integer");
   }
   const it = getIterator(iterable);
   const buffer: Array<Promise<IteratorResult<T>> | IteratorResult<T>> = [];

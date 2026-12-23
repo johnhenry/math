@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import {
   cartesianPower,
   combinations,
   combinationsWithReplacement,
+  combinationsWithReplacementCount,
   permutations,
   permutationsWithReplacement,
   product,
@@ -75,4 +77,27 @@ test("strings, sets and generators stay valid iterables", () => {
   assert.strictEqual(takeN(combinations("abc", 2), 10).length, 3);
   assert.strictEqual(takeN(permutations(new Set([1, 2])), 10).length, 2);
   assert.strictEqual(takeN(product("ab", new Set([1])), 10).length, 2);
+});
+
+test("an r too long to build safely yields nothing instead of running out of memory", () => {
+  for (const r of [2 ** 24 + 1, 2 ** 32 - 1]) {
+    // In a child process with a small heap: before the limit this was a fatal, uncatchable crash.
+    const script = `
+      const m = await import(${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)});
+      const out = [
+        m.cartesianPower([1, 2], ${r}).next().done,
+        m.cartesianPower([1], ${r}).next().done,
+        m.combinationsWithReplacement([1, 2], ${r}).next().done,
+        m.nthCombinationWithReplacement([1, 2], 0, ${r}) === undefined,
+      ];
+      console.log(out.join(","));
+    `;
+    const out = execFileSync(
+      process.execPath,
+      ["--max-old-space-size=64", "--experimental-strip-types", "--input-type=module", "-e", script],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    );
+    assert.strictEqual(out.trim(), "true,true,true,true", `r = ${r}`);
+  }
+  assert.strictEqual(combinationsWithReplacementCount(2, 2 ** 24 + 1), BigInt(2 ** 24 + 2), "counts are not limited");
 });

@@ -107,3 +107,38 @@ test("withWebSocket: a put() rejection must not become an unhandled promise reje
   assert.ok(taken instanceof Error, "the rejection should be routed through the channel's own throw()/take() path");
   assert.strictEqual((taken as Error).message, "ws boom");
 });
+
+test("withEmitter accepts an EventTarget", async () => {
+  const channel = new AsyncChannel<Event>();
+  const target = new EventTarget();
+  withEmitter(channel, target, "message");
+  const message = new Event("message");
+  target.dispatchEvent(message);
+  assert.strictEqual(await channel.take(), message);
+  target.dispatchEvent(new Event("end"));
+  assert.strictEqual(await channel.take(), CHANNEL_END);
+});
+
+test("an error event is described, not turned into [object Event]", async () => {
+  const messageOf = async (channel: AsyncChannel<unknown>) => ((await channel.take()) as Error).message;
+
+  const fromSocket = new AsyncChannel<unknown>();
+  const socket: FakeWebSocket = { onmessage: null, onclose: null, onerror: null };
+  withWebSocket(fromSocket, socket);
+  socket.onerror?.(new Event("error"));
+  assert.strictEqual(await messageOf(fromSocket), "error event");
+  socket.onerror?.(Object.assign(new Event("error"), { message: "connection reset" }));
+  assert.strictEqual(await messageOf(fromSocket), "connection reset");
+
+  const fromTarget = new AsyncChannel<unknown>();
+  const target = new EventTarget();
+  withEmitter(fromTarget, target);
+  target.dispatchEvent(new Event("error"));
+  assert.strictEqual(await messageOf(fromTarget), "error event");
+
+  const fromEmitter = new AsyncChannel<unknown>();
+  const emitter = new FakeEmitter();
+  withEmitter(fromEmitter, emitter);
+  emitter.emit("error", "boom");
+  assert.strictEqual(await messageOf(fromEmitter), "boom");
+});

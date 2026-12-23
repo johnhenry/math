@@ -501,6 +501,10 @@ export class Symbolic {
    * subexpressions (`sin(x)`, `x^y`) are treated as opaque symbols. Like any CAS
    * cancellation, `(x^2-1)/(x-1)` is `x+1` as an expression, ignoring that the
    * original is undefined at `x = 1`.
+   *
+   * Constants are folded as floating-point numbers: `x/3 + 1/7` gives
+   * `x/3 + 0.14285714285714285`, not `x/3 + 1/7`. ({@link expand} and {@link factor}
+   * fold the same way.) Use {@link evaluateExact} for exact rational arithmetic.
    */
   static simplify(expr: Expr | string): Expr {
     return normalizeRational(simplifyCore(expr));
@@ -1894,7 +1898,12 @@ function integRules(e: Expr, x: string): Expr {
         // *between* the two roots makes exactly one factor negative, so a
         // naked ln silently returned NaN over that whole interval.
         const quad2 = quadraticCoeffs(e.right, x);
-        if (quad2) {
+        // ∫ c / (b·x + c0) dx = (c/b)·ln|b·x + c0|. A linear denominator must not reach the
+        // two-root formula below, which divides by the (zero) x^2 coefficient.
+        if (quad2 && Math.abs(quad2.a) < 1e-9 && Math.abs(quad2.b) > 1e-9) {
+          return mul(num(c / quad2.b), fn("ln", fn("abs", e.right)));
+        }
+        if (quad2 && Math.abs(quad2.a) >= 1e-9) {
           const disc = quad2.b * quad2.b - 4 * quad2.a * quad2.c;
           if (disc > 1e-9) {
             const sqrtDisc = Math.sqrt(disc);
@@ -2346,8 +2355,9 @@ function matchLinearOde(e: Expr, xVar: string, yVar: string): { p: Expr; q: Expr
 /**
  * Tries to isolate `y` from `H(y) = rhs`, for the bounded set of shapes
  * {@link integ} can actually produce when integrating a pure function of a
- * single variable: `y` itself (h(y)=1 case), `ln|y|` (the `1/y -> ln|y|`
- * rule), or `y^p/p` (the power rule). NOT a general symbolic equation
+ * single variable: `y` itself (h(y)=1 case), `ln|y|` or `ln|b·y + c|` (the
+ * reciprocal rules), a constant multiple of one of these, or `y^p/p` (the
+ * power rule). NOT a general symbolic equation
  * solver -- returns `null` (surfacing as an implicit result) for anything
  * else, which is an explicitly allowed outcome per solveOdeClosedFrom's
  * contract.
@@ -2362,17 +2372,25 @@ function tryInvertForY(H: Expr, yVar: string, rhs: Expr, y0: number): Expr | nul
   if (H.type === "func" && H.name === "ln" && H.arg.type === "var" && H.arg.name === yVar) {
     return fn("exp", rhs);
   }
-  if (
-    H.type === "func" &&
-    H.name === "ln" &&
-    H.arg.type === "func" &&
-    H.arg.name === "abs" &&
-    H.arg.arg.type === "var" &&
-    H.arg.arg.name === yVar
-  ) {
-    const branch = Math.sign(y0);
-    if (branch === 0) return null; // y0 = 0 is a degenerate initial condition for a 1/h(y) ~ 1/y separable form
-    return branch === 1 ? fn("exp", rhs) : neg(fn("exp", rhs));
+  // k·H1(y) = rhs, with a constant k on either side of the product or as a divisor of ln|...|.
+  if (H.type === "mul" && H.left.type === "const" && H.left.value !== 0) {
+    return tryInvertForY(H.right, yVar, div(rhs, H.left), y0);
+  }
+  if (H.type === "mul" && H.right.type === "const" && H.right.value !== 0) {
+    return tryInvertForY(H.left, yVar, div(rhs, H.right), y0);
+  }
+  if (H.type === "div" && H.right.type === "const" && H.right.value !== 0 && H.left.type === "func") {
+    return tryInvertForY(H.left, yVar, mul(rhs, H.right), y0);
+  }
+  if (H.type === "neg") return tryInvertForY(H.arg, yVar, neg(rhs), y0);
+  if (H.type === "func" && H.name === "ln" && H.arg.type === "func" && H.arg.name === "abs") {
+    const u = H.arg.arg; // ln|u| = rhs, where u = b·y + c
+    const line = quadraticCoeffs(u, yVar);
+    if (!line || Math.abs(line.a) >= 1e-9 || Math.abs(line.b) <= 1e-9) return null;
+    const branch = Math.sign(evalExpr(u, { [yVar]: y0 }));
+    if (branch !== 1 && branch !== -1) return null; // u(y0) = 0: the degenerate (constant) solution
+    const uValue = branch === 1 ? fn("exp", rhs) : neg(fn("exp", rhs));
+    return div(sub(uValue, num(line.c)), num(line.b));
   }
   if (
     H.type === "div" &&
