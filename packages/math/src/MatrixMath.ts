@@ -103,6 +103,32 @@ function solveColumns(A: number[][], B: number[][]): number[][] {
   return Y;
 }
 
+/** Solves `A·x = b`, setting a component whose pivot is below `1e-12` to 0. Internal: not exported from the package. */
+export function solveZeroingFree(a: number[][], rhs: number[]): Vector<number> {
+  const n = a.length;
+  const { L, U, P } = MatrixMath.lu(a);
+  const Lr = raw(L);
+  const Ur = raw(U);
+  const Pr = raw(P);
+  // Pb
+  const pb = Pr.map((row) => row.reduce((s, v, j) => s + v * rhs[j], 0));
+  // forward solve L y = Pb
+  const y = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    let s = pb[i];
+    for (let j = 0; j < i; j++) s -= Lr[i][j] * y[j];
+    y[i] = s; // L has unit diagonal
+  }
+  // back solve U x = y
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = y[i];
+    for (let j = i + 1; j < n; j++) s -= Ur[i][j] * x[j];
+    x[i] = Math.abs(Ur[i][i]) < EPS ? 0 : s / Ur[i][i];
+  }
+  return vec(x);
+}
+
 function requireSquare(a: number[][], what: string): void {
   if (a.some((row) => row.length !== a.length)) throw new Error(`${what} requires a square matrix.`);
 }
@@ -208,32 +234,6 @@ export class MatrixMath {
     const a = raw(A);
     requireSquare(a, "inverse");
     return wrap(solveColumns(a, identity(a.length)));
-  }
-
-  /** Solves `A·x = b`, setting a component whose pivot is below `1e-12` to 0. Only for {@link MatrixMath.leastSquares}. */
-  private static solveZeroingFree(a: number[][], rhs: number[]): Vector<number> {
-    const n = a.length;
-    const { L, U, P } = MatrixMath.lu(a);
-    const Lr = raw(L);
-    const Ur = raw(U);
-    const Pr = raw(P);
-    // Pb
-    const pb = Pr.map((row) => row.reduce((s, v, j) => s + v * rhs[j], 0));
-    // forward solve L y = Pb
-    const y = new Array(n).fill(0);
-    for (let i = 0; i < n; i++) {
-      let s = pb[i];
-      for (let j = 0; j < i; j++) s -= Lr[i][j] * y[j];
-      y[i] = s; // L has unit diagonal
-    }
-    // back solve U x = y
-    const x = new Array(n).fill(0);
-    for (let i = n - 1; i >= 0; i--) {
-      let s = y[i];
-      for (let j = i + 1; j < n; j++) s -= Ur[i][j] * x[j];
-      x[i] = Math.abs(Ur[i][i]) < EPS ? 0 : s / Ur[i][i];
-    }
-    return vec(x);
   }
 
   /** Reduced row echelon form (Gauss-Jordan elimination). */
@@ -429,7 +429,7 @@ export class MatrixMath {
     const ata = matmul(at, a);
     const rhs = [...(b as Iterable<number>)];
     const atb = at.map((row) => row.reduce((s, v, j) => s + v * rhs[j], 0));
-    return MatrixMath.solveZeroingFree(ata, atb);
+    return solveZeroingFree(ata, atb);
   }
 
   /** The Moore-Penrose pseudo-inverse `A⁺` (via SVD). */

@@ -6,7 +6,7 @@
  */
 import { FUNC_DERIVATIVE_RULES } from "./differentiation-rules.ts";
 import { enclosingDouble, Interval } from "./Interval.ts";
-import { MatrixMath, SingularMatrixError } from "./MatrixMath.ts";
+import { MatrixMath, SingularMatrixError, solveZeroingFree } from "./MatrixMath.ts";
 import { Numerical } from "./Numerical.ts";
 import { fromDecimalString, Rational } from "./Rational.ts";
 import { compileShader, type ShaderOptions, type ShaderResult } from "./Shader.ts";
@@ -1109,6 +1109,11 @@ export class Symbolic {
    * exact) initial guess from overshooting past a real root, the concrete
    * failure mode plain undamped Newton has no defense against.
    *
+   * At a point where the Jacobian is singular (a system symmetric in its
+   * variables, at the all-1s default guess) the step sets the undetermined
+   * components to 0; the line search accepts it only if it reduces the
+   * residual, which usually leaves the singular point.
+   *
    * NON-GOALS: still no trust-region step (backtracking damps the step
    * length but never changes its *direction* the way a trust region
    * would), so a genuinely bad initial guess -- one on the wrong side of a
@@ -1171,14 +1176,15 @@ export class Symbolic {
         }
       }
 
-      let delta: number[];
+      const rhs = fx.map((v) => -v);
+      let delta: Vector<number>;
+      let singular = false;
       try {
-        delta = MatrixMath.solve(
-          jacobian,
-          fx.map((v) => -v),
-        );
-      } catch {
-        throw new SystemDidNotConvergeError("solveSystemNumeric: the Jacobian became singular during iteration.");
+        delta = MatrixMath.solve(jacobian, rhs);
+      } catch (error) {
+        if (!(error instanceof SingularMatrixError)) throw error;
+        singular = true;
+        delta = solveZeroingFree(jacobian, rhs);
       }
 
       let stepScale = 1;
@@ -1198,7 +1204,7 @@ export class Symbolic {
       }
       if (!accepted) {
         throw new SystemDidNotConvergeError(
-          "solveSystemNumeric: no damped step improved the residual from the current iterate.",
+          `solveSystemNumeric: no damped step improved the residual from the current iterate${singular ? ", where the Jacobian is singular" : ""}.`,
         );
       }
     }

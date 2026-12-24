@@ -13,8 +13,7 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
   vector with 0 in the undetermined components (#112). For the old kind of answer use `MatrixMath.pseudoInverse(A)` times
   `b`, or `MatrixMath.leastSquares(A, b)`, which still sets free components to 0. The test is relative to the scale of the
   matrix, so a regular matrix of very small numbers is now solved instead of answered with zeros.
-  `Symbolic.solveSystemNumeric` therefore throws `SystemDidNotConvergeError` when its Jacobian is singular, and
-  `Symbolic.solveOde2ndOrderConstCoeff` throws `SingularMatrixError` when `e^(r*x0)` underflows to 0.
+  `Symbolic.solveOde2ndOrderConstCoeff` therefore throws `SingularMatrixError` when `e^(r*x0)` underflows to 0.
 - `@johnhenry/math`: `Symbolic.evaluateExact` throws for `pi` and `e`, and reads a constant that no small fraction converts
   back to as its shortest decimal (`1.234e-4` is `617/5000000`, was `11/89141`) (#107). For the old approximation, bind the
   constant yourself: `evaluateExact("2*p", { p: Rational.fromNumber(Math.PI) })`. `Rational.fromNumber` is unchanged.

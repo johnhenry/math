@@ -2148,6 +2148,28 @@ test("#112 solveSystemNumeric reports a singular Jacobian as SystemDidNotConverg
   );
 });
 
+test("#112 solveSystemNumeric leaves the singular Jacobian of a symmetric system at the default guess", () => {
+  const cases: Array<[string[], Record<string, number>]> = [
+    [["x+y-3", "x*y-2"], { x: 2, y: 1 }],
+    [["x^2+y^2-5", "x*y-2"], { x: 2, y: 1 }],
+    [["x+y-10", "x*y-21"], { x: 7, y: 3 }],
+    [["x+y+z-6", "x*y+y*z+z*x-11", "x*y*z-6"], { x: 3, y: 2, z: 1 }],
+  ];
+  for (const [equations, want] of cases) {
+    const got = Symbolic.solveSystemNumeric(equations, Object.keys(want));
+    for (const [name, value] of Object.entries(want)) {
+      assert.ok(Math.abs(got[name] - value) < 1e-6, `${equations}: ${JSON.stringify(got)}`);
+    }
+  }
+  // no solution: x + y cannot be both 3 and 4, x*y = 5 has no real pair with sum 3
+  for (const equations of [
+    ["x+y-3", "x+y-4"],
+    ["x+y-3", "x*y-5"],
+  ]) {
+    assert.throws(() => Symbolic.solveSystemNumeric(equations, ["x", "y"]), SystemDidNotConvergeError);
+  }
+});
+
 test("#112 solveSystem keeps throwing SingularSystemError, and solves a badly scaled regular system", () => {
   assert.throws(() => Symbolic.solveSystem(["x + y - 2", "2*x + 2*y - 4"], ["x", "y"]), SingularSystemError);
   const { x, y } = Symbolic.solveSystem(["1000000*x + y - 1000001", "x - y"], ["x", "y"]);
