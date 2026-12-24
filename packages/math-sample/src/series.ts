@@ -14,6 +14,7 @@ export function evaluateTaylor(
   return acc;
 }
 
+/** Double precision (`Float64Array`), as all {@link Samples}. */
 export interface PartialSumCurves {
   /** The orders requested, ascending as given. */
   orders: number[];
@@ -99,6 +100,7 @@ export function sampleSeriesPartialSums(
   return { orders: [...orders], curves: orders.map((o) => byOrder.get(o) as Samples) };
 }
 
+/** Double precision (`Float64Array`). */
 export interface NumericSeries {
   /** `partial[n - from]` is the sum of terms `from..n`. */
   partial: Float64Array;
@@ -128,6 +130,7 @@ export function partialSums(term: (k: number) => number, from: number, to: numbe
   return { partial, from, limitEstimate };
 }
 
+/** Double precision (`Float64Array`). */
 export interface FourierCoefficients {
   /** Half-period `L`: the function has period `2L`. */
   halfPeriod: number;

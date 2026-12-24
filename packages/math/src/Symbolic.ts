@@ -357,6 +357,23 @@ export class UndeclaredVariableError extends Error {
   }
 }
 
+/** Thrown by {@link Symbolic.parse} with `{ calls: "strict" }` when a name that is not a built-in function is called. */
+export class UnknownFunctionError extends Error {
+  /** The name as written, e.g. `"foo"` for `foo(2)`. */
+  readonly functionName: string;
+  /**
+   * Index of the name in the string given to {@link Symbolic.parse}. From {@link Symbolic.fromLatex} it is an
+   * index into the infix text the LaTeX was converted to, not into the LaTeX.
+   */
+  readonly position: number;
+  constructor(functionName: string, position: number) {
+    super(`Unknown function ${functionName} at ${position}: ${functionName}(...)`);
+    this.name = "UnknownFunctionError";
+    this.functionName = functionName;
+    this.position = position;
+  }
+}
+
 export class SystemDidNotConvergeError extends Error {
   constructor(message = "solveSystemNumeric: Newton's method did not converge from the given initial guess.") {
     super(message);
@@ -463,12 +480,34 @@ export interface ParseOptions {
    * `x^2*3`, as TeX reads it; `x^{23}` is `x^23`).
    */
   implicitMultiplication?: boolean;
+
+  /**
+   * `"strict"` makes a name followed by `(` a function call and nothing else: if the name is not in
+   * {@link FUNCTION_NAMES}, parsing throws {@link UnknownFunctionError} with the name and its position. By
+   * default `f(2)` is the product `f*2` under `implicitMultiplication`, and a plain `Unexpected token` error
+   * without it.
+   *
+   * Under `implicitMultiplication` the name is the whole word before the `(`, so `x(x+1)`, `foo(2)`,
+   * `xsin(x)` and `x (x+1)` all throw; write `x*(x+1)`, and `x sin(x)` or `x*sin(x)`. `2(x+1)`, `(x+1)(x-1)`
+   * and the constants `pi(x+1)` and `e(x+1)` are still products.
+   */
+  calls?: "strict";
+}
+
+/** Options for {@link Symbolic.simplify}. */
+export interface SimplifyOptions {
+  /**
+   * Keep rational constants as fractions of integers instead of folding them to floats: `x/3 + 1/7` stays as it
+   * is, and `1/2 + 1/3` is `5/6`. Default `false`. See {@link Symbolic.simplify} for what is and is not exact.
+   */
+  exact?: boolean;
 }
 
 export class Symbolic {
   /**
    * Parse an expression string such as `"sin(x^2) + 3*x"` into an AST.
-   * Pass `{ implicitMultiplication: true }` to also read `2x`, `x y` and `2(x+1)`; see {@link ParseOptions}.
+   * Pass `{ implicitMultiplication: true }` to also read `2x`, `x y` and `2(x+1)`, and `{ calls: "strict" }` to
+   * throw {@link UnknownFunctionError} for `f(2)` when `f` is not a built-in function; see {@link ParseOptions}.
    */
   static parse(input: string, options: ParseOptions = {}): Expr {
     return new Parser(input, options ?? {}).parse();
@@ -506,9 +545,20 @@ export class Symbolic {
    * Constants are folded as floating-point numbers: `x/3 + 1/7` gives
    * `x/3 + 0.14285714285714285`, not `x/3 + 1/7`. ({@link expand} and {@link factor}
    * fold the same way.) Use {@link evaluateExact} for exact rational arithmetic.
+   *
+   * With `{ exact: true }`, arithmetic on integers and fractions of integers is done over the
+   * rationals and written as fractions: `x/3 + 1/7` keeps its `1/7`, `1/2 + 1/3` is `5/6`,
+   * `(x+1/2)^2 - x^2 - x` is `1/4`. A fraction is a `div` of two integer constants; there is no
+   * separate node type. In this mode:
+   * - a rational power of a rational is folded only for an integer exponent (`2^-3` is `1/8`,
+   *   `4^(1/2)` stays), and `atan2`/`hypot` of constants are not folded;
+   * - a decimal literal, `pi` and `e` are floats, and an operation on two constants of which one is a
+   *   float gives a float, as by default (`0.5/3`, `pi/2`);
+   * - an operation whose result needs an integer beyond `Number.MAX_SAFE_INTEGER` is left unfolded.
    */
-  static simplify(expr: Expr | string): Expr {
-    return normalizeRational(simplifyCore(expr));
+  static simplify(expr: Expr | string, options?: SimplifyOptions): Expr {
+    const exact = options?.exact === true;
+    return normalizeRational(simplifyCore(expr, exact), exact);
   }
 
   /**
@@ -804,6 +854,10 @@ export class Symbolic {
   }
 
   /**
+   * Evaluate `expr` to a number. A variable with no entry in `env` is `NaN`, with no error, and so
+   * usually is the result: `evaluate("a+1", {})` is `NaN`. To get an error instead, pass
+   * `declaredVariables` (e.g. `Object.keys(env)`) or call {@link assertVariables} first.
+   *
    * @param options.declaredVariables When provided, throws
    * {@link UndeclaredVariableError} if `expr` references any variable
    * outside this list, instead of the default behavior of silently
@@ -1461,40 +1515,165 @@ function diff(e: Expr, x: string): Expr {
   }
 }
 
+// -- constant coefficients ----------------------------------------------------
+/**
+ * A constant during simplification. By default always a `number`, and `coeff*` below are plain float
+ * arithmetic. In exact mode integers and `integer/integer` are `Rational`s and only decimals, `pi` and `e`
+ * are `number`s; an operation mixing the two gives a `number`.
+ */
+type Coeff = number | Rational;
+
+/** Thrown when an exact result has no `Expr` form because an integer in it is not a safe integer. */
+class UnrepresentableError extends Error {}
+
+const coeffNumber = (c: Coeff): number => (typeof c === "number" ? c : c.toNumber());
+const coeffIsZero = (c: Coeff): boolean => (typeof c === "number" ? c === 0 : c.isZero());
+const coeffNeg = (c: Coeff): Coeff => (typeof c === "number" ? -c : c.negate());
+
+function coeffAdd(a: Coeff, b: Coeff): Coeff {
+  return typeof a === "number" || typeof b === "number" ? coeffNumber(a) + coeffNumber(b) : a.add(b);
+}
+
+function coeffMul(a: Coeff, b: Coeff): Coeff {
+  return typeof a === "number" || typeof b === "number" ? coeffNumber(a) * coeffNumber(b) : a.multiply(b);
+}
+
+/** `b` must be nonzero. */
+function coeffDiv(a: Coeff, b: Coeff): Coeff {
+  return typeof a === "number" || typeof b === "number" ? coeffNumber(a) / coeffNumber(b) : a.divide(b);
+}
+
+/** The constant `e` stands for, or null: a `const` node, or in exact mode also `integer/integer`. */
+function coeffOf(e: Expr, exact: boolean): Coeff | null {
+  if (e.type === "const") return exact && Number.isSafeInteger(e.value) ? new Rational(e.value) : e.value;
+  if (
+    exact &&
+    e.type === "div" &&
+    e.left.type === "const" &&
+    e.right.type === "const" &&
+    e.right.value !== 0 &&
+    Number.isSafeInteger(e.left.value) &&
+    Number.isSafeInteger(e.right.value)
+  ) {
+    return new Rational(e.left.value, e.right.value);
+  }
+  return null;
+}
+
+function safeInteger(n: bigint): number {
+  const value = Number(n);
+  if (!Number.isSafeInteger(value)) throw new UnrepresentableError();
+  return value;
+}
+
+function coeffExpr(c: Coeff): Expr {
+  if (typeof c === "number") return num(c);
+  const numerator = num(safeInteger(c.numerator));
+  return c.denominator === 1n ? numerator : div(numerator, num(safeInteger(c.denominator)));
+}
+
+/** The largest exponent tried on a rational base; any larger power of anything but 0 and +-1 is unrepresentable. */
+const MAX_EXACT_EXPONENT = 1024;
+
+/** Exact folding of `l op r` for constant operands; null to leave the operation as it is. */
+function foldExact(e: Expr, l: Coeff, r: Coeff): Coeff | null {
+  switch (e.type) {
+    case "add":
+      return coeffAdd(l, r);
+    case "sub":
+      return coeffAdd(l, coeffNeg(r));
+    case "mul":
+      return coeffMul(l, r);
+    case "div":
+      return coeffIsZero(r) ? null : coeffDiv(l, r);
+    case "pow": {
+      if (typeof l === "number" || typeof r === "number") return coeffNumber(l) ** coeffNumber(r);
+      if (r.denominator !== 1n) return null;
+      if (l.abs().equals(Rational.One)) return l.sign > 0 || r.numerator % 2n === 0n ? Rational.One : l;
+      if (r.abs().compare(new Rational(MAX_EXACT_EXPONENT)) > 0) return null;
+      return l.isZero() && r.sign < 0 ? null : l.pow(Number(r.numerator));
+    }
+    case "call2": {
+      if (typeof l === "number" || typeof r === "number") {
+        return BINARY_FUNC_IMPLS[e.name](coeffNumber(l), coeffNumber(r));
+      }
+      if (e.name === "min") return l.compare(r) <= 0 ? l : r;
+      if (e.name === "max") return l.compare(r) >= 0 ? l : r;
+      if ((e.name === "gcd" || e.name === "lcm") && l.denominator === 1n && r.denominator === 1n) {
+        const value = BINARY_FUNC_IMPLS[e.name](Number(l.numerator), Number(r.numerator));
+        return Number.isSafeInteger(value) ? new Rational(value) : null;
+      }
+      return null;
+    }
+    case "cmp": {
+      const order =
+        typeof l === "number" || typeof r === "number"
+          ? [coeffNumber(l), coeffNumber(r)]
+          : [l.compare(r), 0]; /* compare, not subtract: two close fractions can have equal doubles */
+      return new Rational(CMP_IMPLS[e.op](order[0], order[1]) ? 1 : 0);
+    }
+  }
+  return null;
+}
+
+/** `e` with its operands `l` and `r` folded to one constant in exact mode, or null when they do not fold. */
+function foldExactExpr(e: Expr, l: Expr, r: Expr): Expr | null {
+  const a = coeffOf(l, true);
+  const b = coeffOf(r, true);
+  if (a === null || b === null) return null;
+  const folded = foldExact(e, a, b);
+  return folded === null ? null : orUnfolded(() => coeffExpr(folded), null);
+}
+
+/** `build()`, or `fallback` when its result is unrepresentable. */
+function orUnfolded<T>(build: () => T, fallback: T): T {
+  try {
+    return build();
+  } catch (err) {
+    if (err instanceof UnrepresentableError) return fallback;
+    throw err;
+  }
+}
+
 // -- simplification ---------------------------------------------------------
 /** Constant folding and like-term collection to a fixed point -- no expansion or cancellation. */
-function simplifyCore(expr: Expr | string): Expr {
+function simplifyCore(expr: Expr | string, exact = false): Expr {
   let e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
   for (let i = 0; i < 30; i++) {
-    const next = collectLikeTerms(simplifyOnce(e));
+    const next = collectLikeTerms(simplifyOnce(e, exact), exact);
     if (equal(next, e)) return next;
     e = next;
   }
   return e;
 }
 
-function simplifyOnce(e: Expr): Expr {
+function simplifyOnce(e: Expr, exact: boolean): Expr {
   if (e.type === "const" || e.type === "var") return e;
   if (e.type === "neg") {
-    const a = simplifyOnce(e.arg);
+    const a = simplifyOnce(e.arg, exact);
     if (a.type === "const") return num(-a.value);
     if (a.type === "neg") return a.arg;
+    const c = coeffOf(a, exact);
+    if (c !== null) return coeffExpr(coeffNeg(c));
     return neg(a);
   }
-  if (e.type === "func") return fn(e.name, simplifyOnce(e.arg));
+  if (e.type === "func") return fn(e.name, simplifyOnce(e.arg, exact));
   if (e.type === "call2") {
-    const l = simplifyOnce(e.left);
-    const r = simplifyOnce(e.right);
+    const l = simplifyOnce(e.left, exact);
+    const r = simplifyOnce(e.right, exact);
+    if (exact) return foldExactExpr(e, l, r) ?? call2(e.name, l, r);
     if (l.type === "const" && r.type === "const") return num(BINARY_FUNC_IMPLS[e.name](l.value, r.value));
     return call2(e.name, l, r);
   }
   if (e.type === "pow") {
-    const b = simplifyOnce(e.base);
-    const p = simplifyOnce(e.exp);
+    const b = simplifyOnce(e.base, exact);
+    const p = simplifyOnce(e.exp, exact);
     if (isConst(p, 0)) return num(1);
     if (isConst(p, 1)) return b;
+    if (exact && isConst(b, 0) && coeffNumber(coeffOf(p, exact) ?? 0) < 0) return pow(b, p); // 1/0, not 0
     if (isConst(b, 0)) return num(0);
     if (isConst(b, 1)) return num(1);
+    if (exact) return foldExactExpr(e, b, p) ?? pow(b, p);
     if (b.type === "const" && p.type === "const") return num(b.value ** p.value);
     return pow(b, p);
   }
@@ -1504,24 +1683,29 @@ function simplifyOnce(e: Expr): Expr {
   // children) and would crash at runtime for "piecewise" (no `.left` at
   // all), since neither is caught by the trailing `switch (e.type)` either.
   if (e.type === "cmp") {
-    const l = simplifyOnce(e.left);
-    const r = simplifyOnce(e.right);
+    const l = simplifyOnce(e.left, exact);
+    const r = simplifyOnce(e.right, exact);
+    if (exact) return foldExactExpr(e, l, r) ?? cmp(e.op, l, r);
     if (l.type === "const" && r.type === "const") return num(CMP_IMPLS[e.op](l.value, r.value) ? 1 : 0);
     return cmp(e.op, l, r);
   }
   if (e.type === "piecewise") {
     return piecewise(
-      e.branches.map((br) => ({ cond: simplifyOnce(br.cond), expr: simplifyOnce(br.expr) })),
-      simplifyOnce(e.otherwise),
+      e.branches.map((br) => ({ cond: simplifyOnce(br.cond, exact), expr: simplifyOnce(br.expr, exact) })),
+      simplifyOnce(e.otherwise, exact),
     );
   }
-  if (e.type === "sum") return sumExpr(e.variable, simplifyOnce(e.from), simplifyOnce(e.to), simplifyOnce(e.body));
+  if (e.type === "sum")
+    return sumExpr(e.variable, simplifyOnce(e.from, exact), simplifyOnce(e.to, exact), simplifyOnce(e.body, exact));
   if (e.type === "product") {
-    return productExpr(e.variable, simplifyOnce(e.from), simplifyOnce(e.to), simplifyOnce(e.body));
+    return productExpr(e.variable, simplifyOnce(e.from, exact), simplifyOnce(e.to, exact), simplifyOnce(e.body, exact));
   }
-  const l = simplifyOnce((e as { left: Expr }).left);
-  const r = simplifyOnce((e as { right: Expr }).right);
-  if (l.type === "const" && r.type === "const") {
+  const l = simplifyOnce((e as { left: Expr }).left, exact);
+  const r = simplifyOnce((e as { right: Expr }).right, exact);
+  if (exact) {
+    const folded = foldExactExpr(e, l, r);
+    if (folded) return folded;
+  } else if (l.type === "const" && r.type === "const") {
     if (e.type === "add") return num(l.value + r.value);
     if (e.type === "sub") return num(l.value - r.value);
     if (e.type === "mul") return num(l.value * r.value);
@@ -1707,25 +1891,25 @@ function distribute(l: Expr, r: Expr): Expr {
 
 interface Factor {
   base: Expr;
-  exp: number;
+  exp: Coeff;
 }
 interface Term {
-  coeff: number;
+  coeff: Coeff;
   factors: Factor[];
 }
 
-function collectLikeTerms(e: Expr): Expr {
+function collectLikeTerms(e: Expr, exact: boolean): Expr {
   switch (e.type) {
     case "const":
     case "var":
       return e;
     case "func":
-      return fn(e.name, collectLikeTerms(e.arg));
+      return fn(e.name, collectLikeTerms(e.arg, exact));
     case "call2":
-      return call2(e.name, collectLikeTerms(e.left), collectLikeTerms(e.right));
+      return call2(e.name, collectLikeTerms(e.left, exact), collectLikeTerms(e.right, exact));
     case "div": {
-      const l = collectLikeTerms(e.left);
-      const r = collectLikeTerms(e.right);
+      const l = collectLikeTerms(e.left, exact);
+      const r = collectLikeTerms(e.right, exact);
       // A monomial numerator over a nonzero-constant denominator goes
       // through the same coefficient-extraction path as a mul chain (see
       // flattenMonomial's div rule), so `(2*x^2)/2` folds to `x^2`. A
@@ -1733,91 +1917,111 @@ function collectLikeTerms(e: Expr): Expr {
       // across a sum is expand's job, not simplify's. `rebuildAdditive`'s
       // reciprocal rendering keeps the no-op cases (e.g. `x^2/2`)
       // rendering back as the identical division they started as.
-      if (r.type === "const" && r.value !== 0 && l.type !== "add" && l.type !== "sub") {
-        return rebuildAdditive(groupTerms([flattenMonomial(div(l, r))]));
+      const divisor = coeffOf(r, exact);
+      if (divisor !== null && !coeffIsZero(divisor) && l.type !== "add" && l.type !== "sub") {
+        return orUnfolded(() => rebuildAdditive(groupTerms([flattenMonomial(div(l, r), exact)])), div(l, r));
       }
       return div(l, r);
     }
     case "pow":
-      return pow(collectLikeTerms(e.base), collectLikeTerms(e.exp));
+      return pow(collectLikeTerms(e.base, exact), collectLikeTerms(e.exp, exact));
     case "neg":
     case "add":
     case "sub":
     case "mul": {
       const terms: Term[] = [];
-      flattenAdditive(e, 1, terms);
-      return rebuildAdditive(groupTerms(terms));
+      flattenAdditive(e, 1, terms, exact);
+      if (!exact) return rebuildAdditive(groupTerms(terms));
+      const unfolded =
+        e.type === "neg"
+          ? neg(collectLikeTerms(e.arg, exact))
+          : { ...e, left: collectLikeTerms(e.left, exact), right: collectLikeTerms(e.right, exact) };
+      return orUnfolded(() => rebuildAdditive(groupTerms(terms)), unfolded);
     }
     case "cmp":
-      return cmp(e.op, collectLikeTerms(e.left), collectLikeTerms(e.right));
+      return cmp(e.op, collectLikeTerms(e.left, exact), collectLikeTerms(e.right, exact));
     case "piecewise":
       return piecewise(
-        e.branches.map((br) => ({ cond: collectLikeTerms(br.cond), expr: collectLikeTerms(br.expr) })),
-        collectLikeTerms(e.otherwise),
+        e.branches.map((br) => ({ cond: collectLikeTerms(br.cond, exact), expr: collectLikeTerms(br.expr, exact) })),
+        collectLikeTerms(e.otherwise, exact),
       );
     case "sum":
-      return sumExpr(e.variable, collectLikeTerms(e.from), collectLikeTerms(e.to), collectLikeTerms(e.body));
+      return sumExpr(
+        e.variable,
+        collectLikeTerms(e.from, exact),
+        collectLikeTerms(e.to, exact),
+        collectLikeTerms(e.body, exact),
+      );
     case "product":
-      return productExpr(e.variable, collectLikeTerms(e.from), collectLikeTerms(e.to), collectLikeTerms(e.body));
+      return productExpr(
+        e.variable,
+        collectLikeTerms(e.from, exact),
+        collectLikeTerms(e.to, exact),
+        collectLikeTerms(e.body, exact),
+      );
   }
 }
 
-function flattenAdditive(e: Expr, sign: number, out: Term[]): void {
+function flattenAdditive(e: Expr, sign: 1 | -1, out: Term[], exact: boolean): void {
   if (e.type === "add") {
-    flattenAdditive(e.left, sign, out);
-    flattenAdditive(e.right, sign, out);
+    flattenAdditive(e.left, sign, out, exact);
+    flattenAdditive(e.right, sign, out, exact);
     return;
   }
   if (e.type === "sub") {
-    flattenAdditive(e.left, sign, out);
-    flattenAdditive(e.right, -sign, out);
+    flattenAdditive(e.left, sign, out, exact);
+    flattenAdditive(e.right, sign === 1 ? -1 : 1, out, exact);
     return;
   }
   if (e.type === "neg") {
-    flattenAdditive(e.arg, -sign, out);
+    flattenAdditive(e.arg, sign === 1 ? -1 : 1, out, exact);
     return;
   }
-  const term = flattenMonomial(e);
-  out.push({ coeff: term.coeff * sign, factors: term.factors });
+  const term = flattenMonomial(e, exact);
+  out.push({ coeff: sign === 1 ? term.coeff : coeffNeg(term.coeff), factors: term.factors });
 }
 
-function flattenMonomial(e: Expr): Term {
-  if (e.type === "const") return { coeff: e.value, factors: [] };
+function flattenMonomial(e: Expr, exact: boolean): Term {
+  const constant = coeffOf(e, exact);
+  if (constant !== null) return { coeff: constant, factors: [] };
   if (e.type === "neg") {
-    const inner = flattenMonomial(e.arg);
-    return { coeff: -inner.coeff, factors: inner.factors };
+    const inner = flattenMonomial(e.arg, exact);
+    return { coeff: coeffNeg(inner.coeff), factors: inner.factors };
   }
   if (e.type === "mul") {
-    const l = flattenMonomial(e.left);
-    const r = flattenMonomial(e.right);
-    return mergeFactors(l.coeff * r.coeff, [...l.factors, ...r.factors]);
+    const l = flattenMonomial(e.left, exact);
+    const r = flattenMonomial(e.right, exact);
+    return mergeFactors(coeffMul(l.coeff, r.coeff), [...l.factors, ...r.factors]);
   }
   // A division by a nonzero constant is just a fractional coefficient --
   // extracting it here (rather than treating the whole div as an opaque
   // atom, the old behavior) is what lets the surrounding term's constants
   // cancel against it: `2*(x^2/2)` -> `x^2`, `(2*x^2)/2` -> `x^2`,
   // `x/2 + x/2` -> `x`. A div by a non-constant stays opaque below.
-  if (e.type === "div" && e.right.type === "const" && e.right.value !== 0) {
-    const inner = flattenMonomial(e.left);
-    return { coeff: inner.coeff / e.right.value, factors: inner.factors };
+  const divisor = e.type === "div" ? coeffOf(e.right, exact) : null;
+  if (e.type === "div" && divisor !== null && !coeffIsZero(divisor)) {
+    const inner = flattenMonomial(e.left, exact);
+    return { coeff: coeffDiv(inner.coeff, divisor), factors: inner.factors };
   }
+  const one: Coeff = exact ? Rational.One : 1;
   // a power with a constant exponent contributes a single (base, exp) factor;
   // the base itself is collected so nested sums inside it are also handled.
-  if (e.type === "pow" && e.exp.type === "const") {
-    return mergeFactors(1, [{ base: collectLikeTerms(e.base), exp: e.exp.value }]);
+  const exponent = e.type === "pow" ? coeffOf(e.exp, exact) : null;
+  if (e.type === "pow" && exponent !== null) {
+    return mergeFactors(one, [{ base: collectLikeTerms(e.base, exact), exp: exponent }]);
   }
   // opaque atom (var, func, div with a non-constant denominator, or pow with a non-constant exponent)
-  return mergeFactors(1, [{ base: collectLikeTerms(e), exp: 1 }]);
+  return mergeFactors(one, [{ base: collectLikeTerms(e, exact), exp: one }]);
 }
 
-function mergeFactors(coeff: number, factors: Factor[]): Term {
+function mergeFactors(coeff: Coeff, factors: Factor[]): Term {
   const merged: Factor[] = [];
   for (const f of factors) {
     const existing = merged.find((m) => equal(m.base, f.base));
-    if (existing) existing.exp += f.exp;
+    if (existing) existing.exp = coeffAdd(existing.exp, f.exp);
     else merged.push({ ...f });
   }
-  return { coeff, factors: merged.filter((f) => f.exp !== 0) };
+  return { coeff, factors: merged.filter((f) => !coeffIsZero(f.exp)) };
 }
 
 function groupTerms(terms: Term[]): Term[] {
@@ -1827,28 +2031,44 @@ function groupTerms(terms: Term[]): Term[] {
     const sorted = [...t.factors].sort((a, b) => render(a.base, 0).localeCompare(render(b.base, 0)));
     const key = sorted.map((f) => `${render(f.base, 0)}^${f.exp}`).join("*");
     const existing = groups.get(key);
-    if (existing) existing.coeff += t.coeff;
+    if (existing) existing.coeff = coeffAdd(existing.coeff, t.coeff);
     else {
       groups.set(key, { coeff: t.coeff, factors: sorted });
       order.push(key);
     }
   }
-  return order.map((k) => groups.get(k) as Term).filter((t) => t.coeff !== 0);
+  return order.map((k) => groups.get(k) as Term).filter((t) => !coeffIsZero(t.coeff));
 }
 
 function buildMonomial(factors: Factor[]): Expr | null {
   let result: Expr | null = null;
   for (const f of factors) {
-    const factorExpr = f.exp === 1 ? f.base : pow(f.base, num(f.exp));
+    const factorExpr = coeffNumber(f.exp) === 1 ? f.base : pow(f.base, coeffExpr(f.exp));
     result = result === null ? factorExpr : mul(result, factorExpr);
   }
   return result;
+}
+
+/** `c * monomial` for `c > 0`, with a fractional coefficient written as `p*m/q`; just `c` when `monomial` is null. */
+function rationalMultiple(c: Rational, monomial: Expr | null): Expr {
+  if (monomial === null) return coeffExpr(c);
+  const scaled = c.numerator === 1n ? monomial : mul(num(safeInteger(c.numerator)), monomial);
+  return c.denominator === 1n ? scaled : div(scaled, num(safeInteger(c.denominator)));
 }
 
 function rebuildAdditive(terms: Term[]): Expr {
   let result: Expr | null = null;
   for (const t of terms) {
     const monomial = buildMonomial(t.factors);
+    const negative = coeffNumber(t.coeff) < 0;
+    if (typeof t.coeff !== "number") {
+      // A constant on its own keeps its sign (`-1/3` is `div(-1, 3)`, the form simplifyOnce folds to).
+      const positivePart = rationalMultiple(t.coeff.abs(), monomial);
+      if (result === null)
+        result = monomial === null ? coeffExpr(t.coeff) : negative ? neg(positivePart) : positivePart;
+      else result = negative ? sub(result, positivePart) : add(result, positivePart);
+      continue;
+    }
     const magnitude = Math.abs(t.coeff);
     // A fractional coefficient whose reciprocal is an integer renders as a
     // division (`x/2`, not `0.5*x`) -- this is what keeps expressions that
@@ -3850,8 +4070,17 @@ function bareArgumentEnd(s: string, start: number): number {
 
 function transformLatex(s: string, opts: ParseOptions = {}): string {
   const implicit = opts.implicitMultiplication === true;
+  const strictCalls = opts.calls === "strict";
   let out = "";
   let i = 0;
+
+  /**
+   * With strict calls, make a product that LaTeX spells unambiguously explicit in the infix text, where
+   * `x\\sin(t)` would read as a call of `xsin` and `x\\frac12` as a call of `x`.
+   */
+  const separate = (): void => {
+    if (implicit && strictCalls && /\w\s*$/.test(out)) out += "*";
+  };
 
   const readGroup = (): string => {
     if (s[i] !== "{") throw new Error(`Expected '{' at position ${i} in LaTeX source: ${s}`);
@@ -3932,6 +4161,7 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
         continue;
       }
       if (cmd === "\\pi") {
+        separate();
         out += "pi";
         continue;
       }
@@ -3940,6 +4170,7 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
         out += cmpText;
         continue;
       }
+      separate();
       if (cmd === "\\begin") {
         const envName = readGroup();
         if (envName !== "cases") throw new Error(`Unsupported LaTeX environment: \\begin{${envName}}`);
@@ -4057,6 +4288,7 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
       if (closeIdx === -1) throw new Error("Unmatched '|' in LaTeX source");
       const inner = s.slice(i + 1, closeIdx);
       i = closeIdx + 1;
+      separate();
       out += `abs(${transformLatex(inner, opts)})`;
       continue;
     }
@@ -4082,6 +4314,7 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
     if (ch === "{") {
       const { content, next } = extractGroup(s, i);
       i = next;
+      separate();
       out += `(${transformLatex(content, opts)})`;
       continue;
     }
@@ -4120,6 +4353,8 @@ const MAX_RATIONAL_POWER = 8;
 class RatBail extends Error {}
 
 interface RatCtx {
+  /** Print fractions as fractions, and read a float as a rational only when it is exactly that decimal. */
+  exact: boolean;
   atoms: Expr[];
   keys: string[];
 }
@@ -4293,11 +4528,13 @@ function ratioPow(a: Ratio, n: number): Ratio {
   return n < 0 ? ratioDiv(ratioFromPoly(polyConst(Rational.One)), result) : result;
 }
 
-function exactRational(value: number): Rational | null {
+function exactRational(value: number, exact: boolean): Rational | null {
   if (!Number.isFinite(value)) return null;
   if (Number.isInteger(value)) return new Rational(BigInt(value));
   const r = Rational.fromNumber(value, 10_000);
-  return r.toNumber() === value ? r : null;
+  if (r.toNumber() !== value) return null;
+  // 0.3333333333333333 converts back from 1/3, but as written it is not 1/3; 0.25 is 1/4.
+  return exact && 10n ** 14n % r.denominator !== 0n ? null : r;
 }
 
 function toRatio(e: Expr, ctx: RatCtx): Ratio {
@@ -4309,7 +4546,7 @@ function toRatio(e: Expr, ctx: RatCtx): Ratio {
   };
   switch (e.type) {
     case "const": {
-      const r = exactRational(e.value);
+      const r = exactRational(e.value, ctx.exact);
       return r ? ratioFromPoly(polyConst(r)) : atom(e);
     }
     case "var":
@@ -4330,26 +4567,41 @@ function toRatio(e: Expr, ctx: RatCtx): Ratio {
       if (e.exp.type === "const" && Number.isInteger(e.exp.value)) {
         return ratioPow(toRatio(e.base, ctx), e.exp.value);
       }
-      return atom(pow(normalizeRational(e.base), normalizeRational(e.exp)));
+      return atom(pow(normalizeRational(e.base, ctx.exact), normalizeRational(e.exp, ctx.exact)));
     }
     case "func":
-      return atom(fn(e.name, normalizeRational(e.arg)));
+      return atom(fn(e.name, normalizeRational(e.arg, ctx.exact)));
     case "call2":
-      return atom(call2(e.name, normalizeRational(e.left), normalizeRational(e.right)));
+      return atom(call2(e.name, normalizeRational(e.left, ctx.exact), normalizeRational(e.right, ctx.exact)));
     case "cmp":
-      return atom(cmp(e.op, normalizeRational(e.left), normalizeRational(e.right)));
+      return atom(cmp(e.op, normalizeRational(e.left, ctx.exact), normalizeRational(e.right, ctx.exact)));
     case "piecewise":
       return atom(
         piecewise(
-          e.branches.map((br) => ({ cond: normalizeRational(br.cond), expr: normalizeRational(br.expr) })),
-          normalizeRational(e.otherwise),
+          e.branches.map((br) => ({
+            cond: normalizeRational(br.cond, ctx.exact),
+            expr: normalizeRational(br.expr, ctx.exact),
+          })),
+          normalizeRational(e.otherwise, ctx.exact),
         ),
       );
     case "sum":
-      return atom(sumExpr(e.variable, normalizeRational(e.from), normalizeRational(e.to), normalizeRational(e.body)));
+      return atom(
+        sumExpr(
+          e.variable,
+          normalizeRational(e.from, ctx.exact),
+          normalizeRational(e.to, ctx.exact),
+          normalizeRational(e.body, ctx.exact),
+        ),
+      );
     case "product":
       return atom(
-        productExpr(e.variable, normalizeRational(e.from), normalizeRational(e.to), normalizeRational(e.body)),
+        productExpr(
+          e.variable,
+          normalizeRational(e.from, ctx.exact),
+          normalizeRational(e.to, ctx.exact),
+          normalizeRational(e.body, ctx.exact),
+        ),
       );
   }
 }
@@ -4428,7 +4680,7 @@ function monomialExpr(exps: number[], ctx: RatCtx): Expr | null {
   return out;
 }
 
-/** A polynomial as a descending-degree sum; fractional coefficients print as `p*m/q`. */
+/** A polynomial as a descending-degree sum; fractional coefficients print as `p*m/q` (a constant as a float, unless exact). */
 function polyToTree(p: Poly, ctx: RatCtx): Expr {
   if (p.length === 0) return num(0);
   const ordered = [...p].sort((a, b) => {
@@ -4442,6 +4694,12 @@ function polyToTree(p: Poly, ctx: RatCtx): Expr {
     const abs = t.c.abs();
     const mono = monomialExpr(t.exps, ctx);
     const numer = abs.numerator;
+    if (ctx.exact) {
+      const term = rationalMultiple(abs, mono);
+      if (!out) out = !mono ? coeffExpr(t.c) : negative ? neg(term) : term;
+      else out = negative ? sub(out, term) : add(out, term);
+      continue;
+    }
     let body: Expr;
     if (!mono) body = num(abs.toNumber());
     else if (numer === 1n && abs.denominator === 1n) body = mono;
@@ -4477,16 +4735,16 @@ function nodeCount(e: Expr): number {
  * Expand `e` as a rational function and cancel common factors, returning the result only
  * when it has strictly fewer nodes than `e`; otherwise returns `e` itself.
  */
-function normalizeRational(e: Expr): Expr {
+function normalizeRational(e: Expr, exact = false): Expr {
   if (e.type === "const" || e.type === "var") return e;
   try {
-    const ctx: RatCtx = { atoms: [], keys: [] };
+    const ctx: RatCtx = { exact, atoms: [], keys: [] };
     const reduced = ratioReduce(toRatio(e, ctx));
     const numer = polyToTree(reduced.n, ctx);
     const candidate = polyIsConst(reduced.d) ? numer : div(numer, polyToTree(reduced.d, ctx));
     return nodeCount(candidate) < nodeCount(e) ? candidate : e;
   } catch (err) {
-    if (err instanceof RatBail) return e;
+    if (err instanceof RatBail || err instanceof UnrepresentableError) return e;
     throw err;
   }
 }
@@ -4779,13 +5037,32 @@ const FUNCTION_NAMES_LONGEST_FIRST: string[] = [...FUNCTION_NAMES].sort((a, b) =
 class Parser {
   private readonly s: string;
   private readonly implicit: boolean;
+  /** With strict calls, the index in the input of each character of `s`; null otherwise. */
+  private readonly origin: number[] | null;
   private pos = 0;
 
   constructor(input: string, options: ParseOptions = {}) {
     this.implicit = options.implicitMultiplication === true;
     // With implicit multiplication, white space between two numbers is a product (`2 3`), not one number.
-    const spaced = this.implicit ? input.replace(/(\d)\s+(?=[\d.])/g, "$1*") : input;
+    // The `*` replaces the first space, so every other character keeps its index.
+    const spaced = this.implicit ? input.replace(/(\d)\s(\s*)(?=[\d.])/g, "$1*$2") : input;
     this.s = spaced.replace(/\s+/g, "");
+    this.origin = options.calls === "strict" ? [...spaced.matchAll(/\S/g)].map((m) => m.index) : null;
+  }
+
+  /**
+   * Strict calls: throw if the word at `this.pos` is followed by `(` and is not a built-in name. The word is read
+   * as the input spells it (`x sin(x)` is two words, `xsin(x)` is one), before implicit multiplication splits it.
+   */
+  private rejectUnknownCall(): void {
+    if (this.origin === null) return;
+    const word = /^[a-zA-Z_]\w*/.exec(this.s.slice(this.pos))?.[0] ?? "";
+    const start = this.origin[this.pos];
+    let length = 1;
+    while (length < word.length && (!this.implicit || this.origin[this.pos + length] === start + length)) length++;
+    const name = word.slice(0, length);
+    if (this.s[this.pos + length] !== "(" || name === "pi" || name === "e" || FUNCTION_NAMES.includes(name)) return;
+    throw new UnknownFunctionError(name, start);
   }
 
   parse(): Expr {
@@ -4975,6 +5252,7 @@ class Parser {
       ? /^[a-zA-Z_]/.exec(this.s.slice(this.pos))
       : /^[a-zA-Z_]\w*/.exec(this.s.slice(this.pos));
     if (idMatch) {
+      this.rejectUnknownCall();
       const name = this.implicit ? this.implicitIdentifier() : idMatch[0];
       this.pos += name.length;
       if ((name === "log" || name === "clamp") && this.peek() === "(") {

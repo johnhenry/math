@@ -8,6 +8,7 @@ export type System = (t: number, y: readonly number[]) => readonly number[];
 /** Autonomous planar system `[dx/dt, dy/dt] = F(x, y)`. */
 export type Field2 = (x: number, y: number) => readonly [number, number];
 
+/** Double precision (`Float64Array`). */
 export interface SlopeField {
   columns: number;
   rows: number;
@@ -90,6 +91,7 @@ export function sampleSlopeField(
 
 export type StopReason = "end" | "blowup" | "maxSteps" | "stopped" | "stepTooSmall";
 
+/** Double precision (`Float64Array`). */
 export interface Trajectory {
   /** Times of the accepted steps, including the start. */
   t: Float64Array;
@@ -404,6 +406,11 @@ export interface FixedPoint {
   /** Eigenvalues as `[re, im]` pairs (complex conjugates for a spiral or center). */
   eigenvalues: [[number, number], [number, number]];
   type: FixedPointType;
+  /**
+   * Set only for the two `"... star or degenerate node"` types, to tell them apart: `"star"` when the Jacobian is a
+   * multiple of the identity (every direction is an eigenvector), `"degenerate"` when it has only one eigenvector direction.
+   */
+  repeated?: "star" | "degenerate";
 }
 
 /** Numerical Jacobian of a planar field at a point, by central differences. */
@@ -419,11 +426,25 @@ export function jacobian2(F: Field2, x: number, y: number): [[number, number], [
   ];
 }
 
-/** Classify an equilibrium from its 2x2 Jacobian (linearisation; `tolerance` is the zero threshold, default 1e-7). */
+/**
+ * Whether the Jacobian of a repeated (within tolerance) eigenvalue is diagonalisable. The left side is zero for a
+ * multiple of the identity, and stays zero for a diagonal or symmetric matrix whose two eigenvalues are merely close;
+ * it is `4*b*b` for `[[a, b], [0, a]]`.
+ */
+function repeatedKind(J: [[number, number], [number, number]], eps: number): "star" | "degenerate" {
+  const [[a, b], [c, d]] = J;
+  const gap = (a - d) * (a - d);
+  return gap + 4 * Math.max(b * b, c * c) - Math.abs(gap + 4 * b * c) <= 4 * eps * eps ? "star" : "degenerate";
+}
+
+/**
+ * Classify an equilibrium from its 2x2 Jacobian (linearisation; `tolerance` is the zero threshold, default 1e-7).
+ * `repeated` is present only for the `"... star or degenerate node"` types.
+ */
 export function classifyFixedPoint(
   J: [[number, number], [number, number]],
   tolerance = 1e-7,
-): Pick<FixedPoint, "trace" | "determinant" | "eigenvalues" | "type"> {
+): Pick<FixedPoint, "trace" | "determinant" | "eigenvalues" | "type" | "repeated"> {
   const tr = J[0][0] + J[1][1];
   const det = J[0][0] * J[1][1] - J[0][1] * J[1][0];
   const disc = tr * tr - 4 * det;
@@ -443,14 +464,17 @@ export function classifyFixedPoint(
     ];
   }
   let type: FixedPointType;
+  let repeated: FixedPoint["repeated"];
   if (Math.abs(det) <= tolerance * scale) type = "non-hyperbolic";
   else if (det < 0) type = "saddle";
   else if (Math.abs(tr) <= tolerance * scale) type = "center";
   else if (disc > tolerance * scale * scale) type = tr < 0 ? "stable node" : "unstable node";
-  else if (disc >= -tolerance * scale * scale)
+  else if (disc >= -tolerance * scale * scale) {
     type = tr < 0 ? "stable star or degenerate node" : "unstable star or degenerate node";
-  else type = tr < 0 ? "stable spiral" : "unstable spiral";
-  return { trace: tr, determinant: det, eigenvalues, type };
+    repeated = repeatedKind(J, tolerance * scale);
+  } else type = tr < 0 ? "stable spiral" : "unstable spiral";
+  const result = { trace: tr, determinant: det, eigenvalues, type };
+  return repeated ? { ...result, repeated } : result;
 }
 
 export interface PhasePortraitOptions extends Budget, Cancellable {
@@ -466,6 +490,7 @@ export interface PhasePortraitOptions extends Budget, Cancellable {
   margin?: number;
 }
 
+/** Double precision (`Float64Array`). */
 export interface PhasePortrait {
   field: {
     columns: number;

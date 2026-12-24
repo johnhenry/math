@@ -15,7 +15,7 @@ export interface ComplexRasterOptions extends Budget, Cancellable {
  * Grid of `f(z)` values for domain colouring. Row 0 is the *smallest* imaginary part (mathematical
  * orientation); flip when drawing to a canvas. Cells where `f` is not finite hold `NaN` in all four arrays
  * (a pole shows as `abs = Infinity` only if `f` returned an infinite modulus with finite parts; otherwise NaN).
- * `arg` is in `(-PI, PI]`.
+ * `arg` is in `(-PI, PI]`. Single precision (`Float32Array`), for texture upload; `f` is called with doubles.
  */
 export interface ComplexRaster {
   width: number;
@@ -77,6 +77,7 @@ export function sampleComplexRaster(
   };
 }
 
+/** Double precision (`Float64Array`). */
 export interface ConformalLine {
   /** `"re"`: the image of the vertical line `Re z = value`; `"im"`: of the horizontal line `Im z = value`. */
   kind: "re" | "im";

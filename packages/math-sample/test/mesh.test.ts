@@ -192,3 +192,161 @@ test("sampleSurface: bounds are NaN when no vertex is valid", () => {
   assert.ok(m.bounds.min.every(Number.isNaN));
   assert.ok(m.bounds.max.every(Number.isNaN));
 });
+
+test("sampleSurface: a gradient gives exact normals; without it the output is the finite-difference one", () => {
+  const f = (x: number, y: number) => Math.sin(3 * x) + y * y * y;
+  const gradient = (x: number, y: number): [number, number] => [3 * Math.cos(3 * x), 3 * y * y];
+  const plain = sampleSurface(f, D, D, { columns: 7, rows: 6 });
+  const exact = sampleSurface(f, D, D, { columns: 7, rows: 6, gradient });
+  let worstPlain = 0;
+  for (let j = 0; j < 6; j++) {
+    for (let i = 0; i < 7; i++) {
+      const [fx, fy] = gradient(-1 + (2 * i) / 6, -1 + (2 * j) / 5);
+      const len = Math.hypot(fx, fy, 1);
+      const k = 3 * (j * 7 + i);
+      [-fx / len, -fy / len, 1 / len].forEach((want, c) => {
+        assert.ok(Math.abs((exact.normals[k + c] as number) - want) < 1e-6);
+        worstPlain = Math.max(worstPlain, Math.abs((plain.normals[k + c] as number) - want));
+      });
+    }
+  }
+  assert.ok(worstPlain > 0.05, "the finite differences are visibly off on this grid");
+  assert.deepEqual({ ...exact, normals: null }, { ...plain, normals: null });
+});
+
+test("sampleSurface: where the gradient is not finite the normal is the finite-difference one; holes call nothing", () => {
+  const f = (x: number, y: number) => (x === 1 ? Number.NaN : Math.abs(x) + y);
+  const seen: number[] = [];
+  const gradient = (x: number): [number, number] => {
+    seen.push(x);
+    return [x === 0 ? Number.NaN : 100, 0];
+  };
+  const plain = sampleSurface(f, D, D, { columns: 5, rows: 3 });
+  const m = sampleSurface(f, D, D, { columns: 5, rows: 3, gradient });
+  assert.ok(!seen.includes(1));
+  for (let j = 0; j < 3; j++) {
+    const row = 15 * j;
+    assert.deepEqual([...m.normals.slice(row + 6, row + 9)], [...plain.normals.slice(row + 6, row + 9)]); // x = 0
+    assert.notDeepEqual([...m.normals.slice(row, row + 3)], [...plain.normals.slice(row, row + 3)]);
+    assert.deepEqual([...m.normals.slice(row + 12, row + 15)], [0, 0, 0]); // the hole
+  }
+});
+
+test("sampleSurface: with a gradient a vertex costs two cells", () => {
+  const options = { columns: 10, rows: 10, maxCells: 50 };
+  assert.equal(sampleSurface((x, y) => x * y, D, D, options).rows, 5);
+  assert.equal(sampleSurface((x, y) => x * y, D, D, { ...options, gradient: (x, y) => [y, x] }).rows, 2);
+});
+
+test("sampleParametricSurface: a supplied normal is normalised, and zero at the poles falls back", () => {
+  const sphere = (u: number, v: number): [number, number, number] => [
+    Math.sin(v) * Math.cos(u),
+    Math.sin(v) * Math.sin(u),
+    Math.cos(v),
+  ];
+  const m = sampleParametricSurface(
+    sphere,
+    { min: 0, max: 2 * Math.PI },
+    { min: 0, max: Math.PI },
+    {
+      columns: 9,
+      rows: 5,
+      normal: (u, v) => sphere(u, v).map((c) => -5 * Math.round(1e9 * Math.sin(v)) * c) as [number, number, number],
+    },
+  );
+  for (let k = 0; k < m.vertexCount; k++) {
+    const p = [...m.positions.slice(3 * k, 3 * k + 3)];
+    const n = [...m.normals.slice(3 * k, 3 * k + 3)];
+    assert.ok(Math.abs(Math.hypot(...n) - 1) < 1e-6);
+    const alongInward = -p.reduce((s, c, i) => s + c * (n[i] as number), 0);
+    const pole = k < 9 || k >= 36;
+    assert.ok(alongInward > (pole ? 0.5 : 1 - 1e-6), `vertex ${k}: ${alongInward}`);
+  }
+});
+
+test("sampleSpaceCurve: adaptive puts points at the bend and none on straight stretches", () => {
+  const t = { min: -1, max: 1 };
+  const bend = (s: number): [number, number, number] => [s, Math.sqrt(s * s + 1e-4), 0]; // a rounded corner at s = 0
+  const base = sampleSpaceCurve(bend, t, { samples: 20 });
+  const fine = sampleSpaceCurve(bend, t, { samples: 20, adaptive: true });
+  assert.ok(fine.count > base.count);
+  const added = [...fine.t].filter((s) => ![...base.t].includes(s));
+  assert.ok(added.every((s) => Math.abs(s) < 0.2));
+  for (const s of base.t) assert.ok(fine.t.includes(s));
+  for (let k = 1; k < fine.count; k++) assert.ok((fine.t[k] as number) > (fine.t[k - 1] as number));
+  assert.deepEqual(fine.progress, { rows: 20, of: 20, complete: true });
+
+  const line = sampleSpaceCurve((s) => [s, 2 * s, -s], t, { samples: 20, adaptive: true });
+  assert.equal(line.count, 20);
+});
+
+test("sampleSpaceCurve: adaptive bounds the turn between segments, and maxDepth bounds the work", () => {
+  const circle = (s: number): [number, number, number] => [Math.cos(s), Math.sin(s), 0];
+  const t = { min: 0, max: 2 * Math.PI };
+  const c = sampleSpaceCurve(circle, t, { samples: 9, adaptive: true, maxAngle: 0.1, maxDepth: 10 });
+  // a chord spanning theta turns by theta / 2 at its midpoint: pi/4 is halved twice
+  assert.equal(c.count, 8 * 4 + 1);
+  let calls = 0;
+  const counted = sampleSpaceCurve(
+    (s) => {
+      calls++;
+      return circle(s);
+    },
+    t,
+    { samples: 9, adaptive: true, maxAngle: 1e-9, maxDepth: 2 },
+  );
+  assert.equal(calls, 9 + 8 * 3);
+  assert.equal(counted.count, 9 + 8 * 3);
+});
+
+test("sampleSpaceCurve: adaptive keeps the gap rules, maxStep and the budget", () => {
+  const holed = sampleSpaceCurve(
+    (s) => [s, s === 0.25 ? Number.NaN : s * s, 0],
+    { min: 0, max: 1 },
+    {
+      samples: 3,
+      adaptive: true,
+    },
+  );
+  assert.equal(curve3Runs(holed).length, 2); // the midpoint of the first interval is a hole
+  const jump = sampleSpaceCurve(
+    (s) => [s < 0.3 ? 0 : 100, 0, 0],
+    { min: 0, max: 1 },
+    {
+      samples: 10,
+      adaptive: true,
+      maxStep: 5,
+    },
+  );
+  assert.equal(curve3Runs(jump).length, 2);
+
+  let calls = 0;
+  const cut = sampleSpaceCurve(
+    (s) => {
+      calls++;
+      return [Math.cos(s), Math.sin(s), s];
+    },
+    { min: 0, max: 6 },
+    { samples: 7, adaptive: true, maxCells: 40 },
+  );
+  assert.equal(calls, 40);
+  assert.equal(cut.progress.complete, false);
+  assert.equal(cut.progress.reason, "cells");
+  assert.equal(cut.t[cut.count - 1], cut.progress.rows - 1);
+  assert.throws(
+    () => sampleSpaceCurve(() => [0, 0, 0], D, { adaptive: true, isCancelled: () => true }),
+    SampleCancelledError,
+  );
+});
+
+test("sampleSpaceCurve: adaptive options are checked, and ignored without adaptive", () => {
+  const f = (s: number): [number, number, number] => [s, s * s, 0];
+  assert.throws(() => sampleSpaceCurve(f, D, { adaptive: true, maxDepth: -1 }), RangeError);
+  assert.throws(() => sampleSpaceCurve(f, D, { adaptive: true, maxAngle: 0 }), RangeError);
+  const plain = sampleSpaceCurve(f, D, { samples: 10 });
+  assert.deepEqual(sampleSpaceCurve(f, D, { samples: 10, adaptive: false, maxAngle: 1e-9 }), plain);
+  assert.deepEqual(
+    [...plain.t],
+    Array.from({ length: 10 }, (_, k) => (k === 9 ? 1 : -1 + (2 * k) / 9)),
+  );
+});

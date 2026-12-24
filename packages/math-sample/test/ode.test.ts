@@ -242,3 +242,110 @@ test("sampleSolutionCurve: output stays inside xDomain even when x0 is outside i
     assert.ok(Math.abs((c.y[0] as number) - Math.exp(-1)) < 1e-4);
   }
 });
+
+test("classifyFixedPoint: `repeated` tells a star from a degenerate node, and is absent otherwise", () => {
+  type J = [[number, number], [number, number]];
+  const cases: Array<[J, string, string]> = [
+    [
+      [
+        [-1, 0],
+        [0, -1],
+      ],
+      "stable star or degenerate node",
+      "star",
+    ],
+    [
+      [
+        [-1, 1],
+        [0, -1],
+      ],
+      "stable star or degenerate node",
+      "degenerate",
+    ],
+    [
+      [
+        [2, 0],
+        [0, 2],
+      ],
+      "unstable star or degenerate node",
+      "star",
+    ],
+    [
+      [
+        [2, 0],
+        [-3, 2],
+      ],
+      "unstable star or degenerate node",
+      "degenerate",
+    ],
+    [
+      [
+        [3, 1],
+        [-1, 1],
+      ],
+      "unstable star or degenerate node",
+      "degenerate",
+    ],
+    // close but distinct eigenvalues of a diagonal or symmetric matrix: two eigenvector directions
+    [
+      [
+        [-1, 0],
+        [0, -1.0001],
+      ],
+      "stable star or degenerate node",
+      "star",
+    ],
+    [
+      [
+        [-1, 1e-4],
+        [1e-4, -1],
+      ],
+      "stable star or degenerate node",
+      "star",
+    ],
+    // a large determinant does not hide the off-diagonal entry
+    [
+      [
+        [-100, 1],
+        [0, -100],
+      ],
+      "stable star or degenerate node",
+      "degenerate",
+    ],
+  ];
+  for (const [J, type, repeated] of cases) {
+    const c = classifyFixedPoint(J);
+    assert.deepEqual([c.type, c.repeated], [type, repeated], JSON.stringify(J));
+  }
+  for (const J of [
+    [
+      [-1, 0],
+      [0, -2],
+    ],
+    [
+      [1, 0],
+      [0, -1],
+    ],
+    [
+      [-1, -2],
+      [2, -1],
+    ],
+    [
+      [0, -1],
+      [1, 0],
+    ],
+    [
+      [1, 1],
+      [1, 1],
+    ],
+  ] as J[]) {
+    assert.ok(!("repeated" in classifyFixedPoint(J)), JSON.stringify(J));
+  }
+});
+
+test("samplePhasePortrait: fixed points carry `repeated` from the numerical Jacobian", () => {
+  const w = { min: -1, max: 1 };
+  const options = { grid: 3, seeds: [] };
+  assert.equal(samplePhasePortrait((x, y) => [-x, -y], w, w, options).fixedPoints[0]?.repeated, "star");
+  assert.equal(samplePhasePortrait((x, y) => [-x + y, -y], w, w, options).fixedPoints[0]?.repeated, "degenerate");
+});

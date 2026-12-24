@@ -216,6 +216,10 @@ Symbolic.toString(Symbolic.expand("(x+1)^2")); // => "x^2 + 2*x + 1"
 // (cancellation ignores points where the original is undefined, e.g. x = 1 below):
 Symbolic.toString(Symbolic.simplify("(x+1)^2 - x^2 - 2*x")); // => "1"
 Symbolic.toString(Symbolic.simplify("(x^2-1)/(x-1)")); // => "x + 1"
+// Constants fold to floats; `exact: true` keeps fractions of integers as fractions:
+Symbolic.toString(Symbolic.simplify("x/3 + 1/7")); // => "x/3 + 0.14285714285714285"
+Symbolic.toString(Symbolic.simplify("x/3 + 1/7", { exact: true })); // => "x/3 + 1/7"
+Symbolic.toString(Symbolic.simplify("x + 1/2 + 1/3", { exact: true })); // => "x + 5/6"
 Symbolic.toString(Symbolic.substitute("x^2 + 1", "x", "y+1")); // in terms of y
 
 // Polynomial solving/factoring (degree <= 6; real roots only):
@@ -239,6 +243,10 @@ Symbolic.toString(Symbolic.parse("x y", { implicitMultiplication: true })); // =
 // ...and fromLatex then reads Desmos-style LaTeX: bare arguments and one-token exponents.
 Symbolic.toString(Symbolic.fromLatex("\\sin 2x", { implicitMultiplication: true })); // => "sin(2*x)"
 Symbolic.toString(Symbolic.fromLatex("3\\left(x+1\\right)", { implicitMultiplication: true })); // => "3*(x + 1)"
+// `calls: "strict"` throws UnknownFunctionError for a call of a name that is not a built-in function,
+// which is otherwise a product:
+Symbolic.toString(Symbolic.parse("f(2)", { implicitMultiplication: true })); // => "f*2"
+// Symbolic.parse("f(2)", { implicitMultiplication: true, calls: "strict" }) throws: Unknown function f at 0
 // \frac12, \sqrt2 and \sin^{2}(x) need no option:
 Symbolic.toString(Symbolic.fromLatex("\\frac12")); // => "1/2"
 Symbolic.toString(Symbolic.fromLatex("\\sin^{2}(x)")); // => "sin(x)^2"

@@ -7,6 +7,13 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ## [Unreleased]
 
+### Added
+
+- `@johnhenry/math`: `Symbolic.simplify(expr, { exact: true })` keeps fractions of integers as fractions (#110);
+  `Symbolic.parse(src, { calls: "strict" })` throws `UnknownFunctionError` for a call of an unknown name (#111). Defaults unchanged.
+- `@johnhenry/math-sample`: `gradient` / `normal` options for exact mesh normals and `adaptive: true` for `sampleSpaceCurve` (#113);
+  `repeated: "star" | "degenerate"` on classified fixed points (#120).
+
 ### Fixed
 
 - `@johnhenry/math`: `Rational.fromNumber` with the default limit (and so `Symbolic.evaluateExact`) no longer turns a tiny
@@ -25,6 +32,8 @@ All of the above: #178.
 - `@johnhenry/iteration` tests: the 200k-item `flatMap` test no longer has a 10 s wall-clock limit, which failed on a loaded
   machine with nothing wrong and made `turbo` cancel the other packages' tests (reported as a cancelled
   `SympyOracle.test.ts`). It now counts `shift()` calls on large buffers, with a CPU-time backstop, like `drain.test.ts` (#180).
+- `@johnhenry/math-sample` docs: the `Float32Array` / `Float64Array` convention is written down in the README and on each
+  return type (#121).
 - `@johnhenry/math` docs: `Symbolic.evaluateExact` and `Rational.fromNumber` say that constants such as `pi`, `e` and
   `1.234e-4` are approximated without an error (#107); the README says that `simplify` folds constants as floats (#110).
 
