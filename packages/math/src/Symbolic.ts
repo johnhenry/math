@@ -3805,7 +3805,7 @@ const PREC: Record<string, number> = { add: 1, sub: 1, mul: 2, div: 2, neg: 3, p
 function render(e: Expr, parentPrec: number): string {
   switch (e.type) {
     case "const":
-      return `${e.value}`;
+      return wrapNegativeBase(`${e.value}`, e.value, parentPrec);
     case "var":
       return e.name;
     case "func":
@@ -3839,6 +3839,13 @@ function render(e: Expr, parentPrec: number): string {
   }
 }
 const wrap = (s: string, prec: number, parentPrec: number): string => (prec < parentPrec ? `(${s})` : s);
+
+/**
+ * A constant's text, in parentheses when it is negative and the base of a power: `(-2)^x` is not `-2^x`, which reads
+ * as `-(2^x)`. Everywhere else the sign needs none (`x^-2`, `3*-2` and `x - -2` parse as they are meant).
+ */
+const wrapNegativeBase = (s: string, value: number, parentPrec: number): string =>
+  value < 0 && parentPrec > PREC.pow ? `(${s})` : s;
 
 /** Plain-text infix spelling for each `CmpOp`, matching what the parser's `comparison()` tier accepts. */
 const CMP_OP_TEXT: Record<CmpOp, string> = { lt: "<", le: "<=", gt: ">", ge: ">=", eq: "==", ne: "!=" };
@@ -3898,7 +3905,7 @@ function toLatexRec(e: Expr, parentPrec: number): string {
     case "const":
       if (Math.abs(e.value - Math.PI) < 1e-12) return "\\pi";
       if (Math.abs(e.value - Math.E) < 1e-12) return "e";
-      return `${e.value}`;
+      return wrapNegativeBase(`${e.value}`, e.value, parentPrec);
     case "var":
       return e.name;
     case "func":
@@ -4099,11 +4106,13 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
   let i = 0;
 
   /**
-   * With strict calls, make a product that LaTeX spells unambiguously explicit in the infix text, where
-   * `x\\sin(t)` would read as a call of `xsin` and `x\\frac12` as a call of `x`.
+   * Under implicit multiplication, write the `*` of a product that LaTeX spells unambiguously. Without it
+   * `a\\sin(x)` would come out as `asin(x)`. `next` is what the infix text goes on with: a name has to be kept
+   * apart always, but a `(` only with strict calls, where `x\\frac12` would read as a call of `x` (by default
+   * `x(...)` is a product anyway, and `sin\\frac{x}{2}` or `sin{x}`, with the name typed as letters, is a call).
    */
-  const separate = (): void => {
-    if (implicit && strictCalls && /\w\s*$/.test(out)) out += "*";
+  const separate = (next: "name" | "(" = "name"): void => {
+    if (implicit && (strictCalls || next === "name") && /\w\s*$/.test(out)) out += "*";
   };
 
   const readGroup = (): string => {
@@ -4194,7 +4203,8 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
         out += cmpText;
         continue;
       }
-      separate();
+      const isRoot = cmd === "\\sqrt" && s[i] === "[";
+      separate(isRoot || cmd === "\\frac" || cmd === "\\dfrac" || cmd === "\\tfrac" ? "(" : "name");
       if (cmd === "\\begin") {
         const envName = readGroup();
         if (envName !== "cases") throw new Error(`Unsupported LaTeX environment: \\begin{${envName}}`);
@@ -4338,7 +4348,7 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
     if (ch === "{") {
       const { content, next } = extractGroup(s, i);
       i = next;
-      separate();
+      separate("(");
       out += `(${transformLatex(content, opts)})`;
       continue;
     }

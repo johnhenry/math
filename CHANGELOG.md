@@ -29,6 +29,10 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ### Fixed
 
+- `@johnhenry/math`: `Symbolic.fromLatex` with `implicitMultiplication` reads `a\sin(x)` as `a*sin(x)`, not `asin(x)`; likewise
+  for a letter before `\operatorname{sech}` and the like. `arc\sin(x)` is therefore a product too: write `\arcsin(x)` (#187).
+- `@johnhenry/math`: `Symbolic.toString` and `toLatex` print a negative constant base in parentheses, `(-2)^x`, not `-2^x`,
+  which means `-(2^x)`. `simplify` groups terms by that text and could cancel the two against each other (#188).
 - `@johnhenry/math`: the shader helper `mx_cpow` handles a zero base as `ComplexNumber.power` does: `0^0` is 1, `0^b` is 0
   for `Re(b) > 0`, and NaN otherwise. It used to give NaN in all three cases (#117).
 - `@johnhenry/math`: `Rational.fromNumber` with the default limit (and so `Symbolic.evaluateExact`) no longer turns a tiny
