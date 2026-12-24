@@ -4221,7 +4221,11 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
   const separate = (next: "name" | "(" = "name"): void => {
     if (next === "(" && hostFunctions.length > 0) {
       const word = /[a-zA-Z_]\w*(?=\s*$)/.exec(out)?.[0] ?? "";
-      const called = hostFunctions.find((name) => (implicit ? word.endsWith(name) : word === name));
+      const called = hostFunctions.find((name) => {
+        if (!implicit) return word === name;
+        // with a function `n`, `sin{x}` is still a call of `sin`
+        return word.endsWith(name) && !FUNCTION_NAMES.some((f) => f.length > name.length && word.endsWith(f));
+      });
       if (called !== undefined) {
         if (!implicit) throw new Error(`Function ${called} needs parentheses: ${called}(...)`);
         out += "*";

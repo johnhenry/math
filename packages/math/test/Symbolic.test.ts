@@ -2473,6 +2473,12 @@ test("fromLatex with { functions }", () => {
   assert.equal(read("f\\frac12", IM), "f*(1/2)");
   assert.equal(read("f{x}", IM), "f*x");
   assert.equal(read("sin\\frac{x}{2}", IM), "sin(x/2)");
+  // a name at the end of a built-in one does not take its argument away
+  const ends = { n: define(["t"], "t+1"), os: define(["t"], "t+2"), xsin: define(["t"], "t+3") };
+  assert.equal(read("sin{x} + n(x)", { ...IM, functions: ends }), "sin(x) + x + 1");
+  assert.equal(read("2cos\\frac{x}{2} + os(x)", { ...IM, functions: ends }), "2*cos(x/2) + x + 2");
+  assert.equal(read("xn{x}", { ...IM, functions: ends }), "x*n*x");
+  assert.throws(() => read("xsin{x}", { ...IM, functions: ends }), /Function xsin needs parentheses/);
   assert.throws(() => read("f\\frac12"), /Function f needs parentheses/);
   assert.throws(() => read("\\operatorname{foo}^{2}(x,3)"), /Function foo needs parentheses/);
   assert.throws(() => read("\\operatorname{bar}(x)"), /Unsupported LaTeX construct/);
