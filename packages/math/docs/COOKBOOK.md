@@ -224,11 +224,13 @@ Symbolic.toString(Symbolic.simplify("(x^2-1)/(x-1)")); // => "x + 1"
 Symbolic.toString(Symbolic.simplify("x/3 + 1/7")); // => "x/3 + 0.14285714285714285"
 Symbolic.toString(Symbolic.simplify("x/3 + 1/7", { exact: true })); // => "x/3 + 1/7"
 Symbolic.toString(Symbolic.simplify("x + 1/2 + 1/3", { exact: true })); // => "x + 5/6"
+Symbolic.toString(Symbolic.expand("(x+1/2)^2", { exact: true })); // => "x^2 + x + 1/4"
 Symbolic.toString(Symbolic.substitute("x^2 + 1", "x", "y+1")); // in terms of y
 
 // Polynomial solving/factoring (degree <= 6; real roots only):
 Symbolic.solve("x^2 - 5*x + 6").map(Symbolic.toString); // => ["3", "2"]
 Symbolic.toString(Symbolic.factor("x^2 - 1")); // => "(x - 1)*(x + 1)"
+Symbolic.toString(Symbolic.factor("x^2 - 1/4", "x", { exact: true })); // => "(x - 1/2)*(x + 1/2)"
 
 // via L'Hopital's rule:
 Symbolic.limit("sin(x)/x", "x", 0); // => 1

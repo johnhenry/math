@@ -495,11 +495,12 @@ export interface ParseOptions {
   calls?: "strict";
 }
 
-/** Options for {@link Symbolic.simplify}. */
+/** Options for {@link Symbolic.simplify}, {@link Symbolic.expand} and {@link Symbolic.factor}. */
 export interface SimplifyOptions {
   /**
    * Keep rational constants as fractions of integers instead of folding them to floats: `x/3 + 1/7` stays as it
-   * is, and `1/2 + 1/3` is `5/6`. Default `false`. See {@link Symbolic.simplify} for what is and is not exact.
+   * is, and `1/2 + 1/3` is `5/6`. Default `false`. See {@link Symbolic.simplify} for what is and is not exact, and
+   * {@link Symbolic.factor} for how it finds roots in this mode.
    */
   exact?: boolean;
 }
@@ -545,7 +546,7 @@ export class Symbolic {
    *
    * Constants are folded as floating-point numbers: `x/3 + 1/7` gives
    * `x/3 + 0.14285714285714285`, not `x/3 + 1/7`. ({@link expand} and {@link factor}
-   * fold the same way.) Use {@link evaluateExact} for exact rational arithmetic.
+   * fold the same way, and take the same option.) Use {@link evaluateExact} for exact rational arithmetic.
    *
    * With `{ exact: true }`, arithmetic on integers and fractions of integers is done over the
    * rationals and written as fractions: `x/3 + 1/7` keeps its `1/7`, `1/2 + 1/3` is `5/6`,
@@ -820,12 +821,18 @@ export class Symbolic {
     return simplifyCore(subst(e, variable, r));
   }
 
-  /** Distribute multiplication over addition/subtraction and expand small integer powers of sums, e.g. `(x+1)^2 -> x^2+2*x+1`. */
-  static expand(expr: Expr | string): Expr {
+  /**
+   * Distribute multiplication over addition/subtraction and expand small integer powers of sums, e.g.
+   * `(x+1)^2 -> x^2+2*x+1`. With `{ exact: true }`, constants are kept as fractions under the rules of
+   * {@link simplify}: `(x+1/2)^2` is `x^2 + x + 1/4`, by default `x^2 + x + 0.25`. A division by a constant is
+   * then distributed too: `(x+1)/2` is `x/2 + 1/2`, by default left as it is.
+   */
+  static expand(expr: Expr | string, options?: SimplifyOptions): Expr {
+    const exact = options?.exact === true;
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
     let cur = e;
     for (let i = 0; i < 30; i++) {
-      const next = simplifyCore(expandOnce(cur));
+      const next = simplifyCore(expandOnce(cur, exact), exact);
       if (equal(next, cur)) return next;
       cur = next;
     }
@@ -1310,9 +1317,20 @@ export class Symbolic {
    * factor @johnhenry/math can't reduce further (e.g. an irreducible cubic) is
    * left as-is. Returns `expr` unchanged (simplified) if it isn't a
    * polynomial in `variable`.
+   *
+   * With `{ exact: true }` the work is done over the rationals, with no float
+   * and no tolerance: `x^2 - 1/4` is `(x - 1/2)*(x + 1/2)`, by default
+   * `(x - 0.5)*(x + 0.5)`. Every rational root is found, however large its
+   * numerator and denominator; a factor with none (`x^2 - 2`) is left with
+   * coprime integer coefficients. The degree limit is the same, 6. A decimal is read as
+   * the fraction it is written as when its denominator is at most 10,000
+   * (`0.25` is `1/4`). An expression with any other constant (`pi`,
+   * `sqrt(2)`), with another variable, or whose factors need an integer
+   * beyond `Number.MAX_SAFE_INTEGER`, is returned simplified, not factored.
    */
-  static factor(expr: Expr | string, variable = "x"): Expr {
+  static factor(expr: Expr | string, variable = "x", options?: SimplifyOptions): Expr {
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
+    if (options?.exact === true) return factorExact(simplifyCore(e, true), variable);
     const simplified = simplifyCore(e);
     const coeffs = polynomialCoeffs(simplified, variable, 6);
     if (!coeffs) return simplified;
@@ -1840,25 +1858,28 @@ function subst(e: Expr, name: string, r: Expr): Expr {
 // -- expansion ----------------------------------------------------------------
 const MAX_EXPAND_POWER = 8;
 
-function expandOnce(e: Expr): Expr {
+function expandOnce(e: Expr, exact: boolean): Expr {
   switch (e.type) {
     case "const":
     case "var":
       return e;
     case "neg":
-      return neg(expandOnce(e.arg));
+      return neg(expandOnce(e.arg, exact));
     case "func":
-      return fn(e.name, expandOnce(e.arg));
+      return fn(e.name, expandOnce(e.arg, exact));
     case "call2":
-      return call2(e.name, expandOnce(e.left), expandOnce(e.right));
+      return call2(e.name, expandOnce(e.left, exact), expandOnce(e.right, exact));
     case "add":
-      return add(expandOnce(e.left), expandOnce(e.right));
+      return add(expandOnce(e.left, exact), expandOnce(e.right, exact));
     case "sub":
-      return sub(expandOnce(e.left), expandOnce(e.right));
-    case "div":
-      return div(expandOnce(e.left), expandOnce(e.right));
+      return sub(expandOnce(e.left, exact), expandOnce(e.right, exact));
+    case "div": {
+      const l = expandOnce(e.left, exact);
+      const r = expandOnce(e.right, exact);
+      return exact && r.type === "const" && r.value !== 0 ? distributeDivision(l, r) : div(l, r);
+    }
     case "pow": {
-      const base = expandOnce(e.base);
+      const base = expandOnce(e.base, exact);
       if (
         e.exp.type === "const" &&
         Number.isInteger(e.exp.value) &&
@@ -1870,22 +1891,28 @@ function expandOnce(e: Expr): Expr {
         for (let i = 1; i < e.exp.value; i++) result = distribute(result, base);
         return result;
       }
-      return pow(base, expandOnce(e.exp));
+      return pow(base, expandOnce(e.exp, exact));
     }
     case "mul":
-      return distribute(expandOnce(e.left), expandOnce(e.right));
+      return distribute(expandOnce(e.left, exact), expandOnce(e.right, exact));
     case "cmp":
-      return cmp(e.op, expandOnce(e.left), expandOnce(e.right));
+      return cmp(e.op, expandOnce(e.left, exact), expandOnce(e.right, exact));
     case "piecewise":
       return piecewise(
-        e.branches.map((br) => ({ cond: expandOnce(br.cond), expr: expandOnce(br.expr) })),
-        expandOnce(e.otherwise),
+        e.branches.map((br) => ({ cond: expandOnce(br.cond, exact), expr: expandOnce(br.expr, exact) })),
+        expandOnce(e.otherwise, exact),
       );
     case "sum":
-      return sumExpr(e.variable, expandOnce(e.from), expandOnce(e.to), expandOnce(e.body));
+      return sumExpr(e.variable, expandOnce(e.from, exact), expandOnce(e.to, exact), expandOnce(e.body, exact));
     case "product":
-      return productExpr(e.variable, expandOnce(e.from), expandOnce(e.to), expandOnce(e.body));
+      return productExpr(e.variable, expandOnce(e.from, exact), expandOnce(e.to, exact), expandOnce(e.body, exact));
   }
+}
+
+/** `sum / divisor` term by term. Exact mode writes the coefficient 3/2 as `3*(x + 1)/2`, so it has to reach inside a `div`. */
+function distributeDivision(sum: Expr, divisor: Expr): Expr {
+  if (sum.type !== "add" && sum.type !== "sub") return div(sum, divisor);
+  return { ...sum, left: distributeDivision(sum.left, divisor), right: distributeDivision(sum.right, divisor) };
 }
 
 /** Distribute a product over any top-level +/- structure on either side. */
@@ -5032,6 +5059,153 @@ function factorPolynomial(coeffsIn: number[], variable: string): Expr {
     result = mul(result, toExactExpr(remaining[0]));
   }
   return simplifyCore(result);
+}
+
+// -- exact factoring -----------------------------------------------------------
+/** The highest degree {@link Symbolic.factor} works on, as for the float version. */
+const MAX_FACTOR_DEGREE = 6;
+
+/** The coefficients (low to high) of `e` as a polynomial over the rationals in `variable` alone, or null. */
+function rationalPolynomialCoeffs(e: Expr, variable: string): Rational[] | null {
+  const ctx: RatCtx = { exact: true, atoms: [], keys: [] };
+  let ratio: Ratio;
+  try {
+    ratio = ratioReduce(toRatio(e, ctx));
+  } catch (err) {
+    if (err instanceof RatBail) return null;
+    throw err;
+  }
+  if (!polyIsConst(ratio.d)) return null;
+  const coeffs: Rational[] = [Rational.Zero];
+  for (const term of ratio.n) {
+    let degree = 0;
+    for (let i = 0; i < term.exps.length; i++) {
+      if (term.exps[i] === 0) continue;
+      const atom = ctx.atoms[i];
+      if (atom.type !== "var" || atom.name !== variable) return null;
+      degree = term.exps[i];
+    }
+    if (degree > MAX_FACTOR_DEGREE) return null;
+    while (coeffs.length <= degree) coeffs.push(Rational.Zero);
+    coeffs[degree] = term.c;
+  }
+  return coeffs; // the last one is nonzero, unless `e` is 0
+}
+
+/** `coeffs` (low to high) at an integer. */
+const evalBigPoly = (coeffs: bigint[], x: bigint): bigint => coeffs.reduceRight((sum, c) => sum * x + c, 0n);
+
+/**
+ * The floors of all real roots of `coeffs` (low to high, not constant), ascending, among them floors of roots of its
+ * derivatives. Between two neighbouring floors of the derivative's roots the polynomial is monotonic, so it has at
+ * most one root there and bisection over the integers finds its floor. `bound` exceeds every root in magnitude, and
+ * so also every root of a derivative (Gauss-Lucas). The number of steps grows with the number of digits, where
+ * trying the divisors of the constant term grows with its size.
+ */
+function rootFloors(coeffs: bigint[], bound: bigint): bigint[] {
+  if (coeffs.length < 2) return [];
+  const derivative = coeffs.slice(1).map((c, i) => c * BigInt(i + 1));
+  const breaks = rootFloors(derivative, bound);
+  const floors = new Set(breaks);
+  const ends = [...breaks, bound];
+  let lo = -bound;
+  for (const hi of ends) {
+    if (lo <= hi) {
+      const atLo = evalBigPoly(coeffs, lo);
+      const atHi = evalBigPoly(coeffs, hi);
+      if (atLo === 0n) floors.add(lo);
+      else if (atHi === 0n) floors.add(hi);
+      else if (atLo < 0n !== atHi < 0n) {
+        let below = lo; // same sign as at `lo`
+        let above = hi; // zero, or the sign at `hi`
+        while (above - below > 1n) {
+          const middle = (above + below) >> 1n;
+          const value = evalBigPoly(coeffs, middle);
+          if (value !== 0n && value < 0n === atLo < 0n) below = middle;
+          else above = middle;
+        }
+        floors.add(evalBigPoly(coeffs, above) === 0n ? above : below);
+      }
+    }
+    lo = hi + 1n;
+  }
+  return [...floors].sort((a, b) => (a < b ? -1 : 1));
+}
+
+/** The distinct rational roots of a polynomial with integer coefficients (low to high, degree at least 1). */
+function rationalRoots(coeffs: bigint[]): Rational[] {
+  // With lead a and degree n, y = a*x is a root of the monic polynomial with coefficients c_i * a^(n-1-i), and a
+  // rational root of a monic integer polynomial is an integer.
+  const degree = coeffs.length - 1;
+  const lead = coeffs[degree];
+  const monic = coeffs.map((c, i) => (i === degree ? 1n : c * lead ** BigInt(degree - 1 - i)));
+  const bound = monic.reduce((max, c) => (c > max ? c : -c > max ? -c : max), 0n) + 1n; // Cauchy
+  return rootFloors(monic, bound)
+    .filter((y) => evalBigPoly(monic, y) === 0n)
+    .map((y) => new Rational(y, lead));
+}
+
+/** `coeffs / (q*x - p)` for the root `p/q` in lowest terms, or null when it is not a root. */
+function divideByRoot(coeffs: bigint[], root: Rational): bigint[] | null {
+  const p = root.numerator;
+  const q = root.denominator;
+  const quotient: bigint[] = [];
+  let carry = 0n;
+  for (let i = coeffs.length - 1; i > 0; i--) {
+    const c = coeffs[i] + carry;
+    if (c % q !== 0n) return null;
+    quotient.unshift(c / q);
+    carry = (c / q) * p;
+  }
+  return coeffs[0] + carry === 0n ? quotient : null;
+}
+
+/** See {@link Symbolic.factor} with `{ exact: true }`; `simplified` comes from the exact `simplifyCore`. */
+function factorExact(simplified: Expr, variable: string): Expr {
+  const coeffs = rationalPolynomialCoeffs(simplified, variable);
+  if (!coeffs) return simplified;
+  const lead = coeffs[coeffs.length - 1];
+  if (lead.isZero()) return num(0);
+
+  // scale * rest, where `rest` has coprime integer coefficients and a positive lead
+  let denominator = 1n;
+  for (const c of coeffs) denominator = (denominator / bigGcd(denominator, c.denominator)) * c.denominator;
+  let rest = coeffs.map((c) => (c.numerator * denominator) / c.denominator);
+  let content = rest.reduce((g, c) => bigGcd(g, c), 0n);
+  if (lead.sign < 0) content = -content;
+  rest = rest.map((c) => c / content);
+  let scale = new Rational(content, denominator);
+
+  const factors: { base: Expr; count: number }[] = [];
+  const buildFactors = (): Expr => {
+    const x = v(variable);
+    if (rest.length > 1) {
+      for (const root of rationalRoots(rest)) {
+        let count = 0;
+        for (let next = divideByRoot(rest, root); next; next = divideByRoot(rest, root)) {
+          rest = next;
+          scale = scale.multiply(new Rational(root.denominator)); // q*x - p is q*(x - p/q)
+          count++;
+        }
+        const shift = coeffExpr(root.abs());
+        factors.push({ base: root.isZero() ? x : root.sign < 0 ? add(x, shift) : sub(x, shift), count });
+      }
+    }
+    // `rest` has no rational root left, so it is 1 or a sum of degree 2 or more
+    let result = coeffExpr(scale);
+    for (const { base, count } of factors) result = mul(result, count === 1 ? base : pow(base, num(count)));
+    if (rest.length > 1) {
+      const terms: Term[] = [];
+      for (let i = rest.length - 1; i >= 0; i--) {
+        if (rest[i] === 0n) continue;
+        const power: Factor[] = i === 0 ? [] : [{ base: x, exp: new Rational(i) }];
+        terms.push({ coeff: new Rational(rest[i]), factors: power });
+      }
+      result = mul(result, rebuildAdditive(terms));
+    }
+    return simplifyCore(result, true);
+  };
+  return orUnfolded(buildFactors, simplified);
 }
 
 // -- limits ---------------------------------------------------------------------
