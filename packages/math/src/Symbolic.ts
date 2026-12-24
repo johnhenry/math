@@ -495,8 +495,8 @@ export interface ParseOptions {
 
   /**
    * `"strict"` makes a name followed by `(` a function call and nothing else: if the name is not in
-   * {@link FUNCTION_NAMES} or {@link ParseOptions.functions}, parsing throws {@link UnknownFunctionError} with the name and its position. By
-   * default `f(2)` is the product `f*2` under `implicitMultiplication`, and a plain `Unexpected token` error
+   * {@link FUNCTION_NAMES} or {@link ParseOptions.functions}, parsing throws {@link UnknownFunctionError} with the
+   * name and its position. By default `f(2)` is the product `f*2` under `implicitMultiplication`, and a plain `Unexpected token` error
    * without it.
    *
    * Under `implicitMultiplication` the name is the whole word before the `(`, so `x(x+1)`, `foo(2)`,
@@ -522,7 +522,8 @@ export interface ParseOptions {
    * - An argument is repeated for every use of its parameter, so the size of nested calls can grow exponentially.
    *
    * Under `implicitMultiplication` a name followed by `(` is a call wherever the name starts, as for the built-in
-   * functions: `2f(x)` and `xf(x)` are products with a call of `f`, and a name of several letters needs its `(`, also inside a longer run (`foox` throws when `foo` is a function).
+   * functions: `2f(x)` and `xf(x)` are products with a call of `f`. A name of several letters needs its `(`, also at
+   * the start of a longer run: `foo` and `foox` throw when `foo` is a function.
    * With `calls: "strict"` these names are known. `fromLatex` reads `f(x)`, `f\left(x\right)` and
    * `\operatorname{f}(x)`; other brackets (`f{x}`, `f\frac12`) are not a call.
    */
