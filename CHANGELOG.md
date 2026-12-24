@@ -24,6 +24,9 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
   `Statistics.percentile(list, n, { type: 7 })` for NumPy's default quantile rule (#112).
 - `@johnhenry/math`: `Symbolic.simplify(expr, { exact: true })` keeps fractions of integers as fractions (#110);
   `Symbolic.parse(src, { calls: "strict" })` throws `UnknownFunctionError` for a call of an unknown name (#111). Defaults unchanged.
+- `@johnhenry/math`: `Symbolic.expand(expr, { exact: true })` and `Symbolic.factor(expr, variable, { exact: true })` keep
+  fractions of integers as fractions: `(x+1/2)^2` is `x^2 + x + 1/4` and `x^2-1/4` is `(x - 1/2)*(x + 1/2)`. Exact `factor`
+  finds every rational root of a polynomial with rational coefficients up to degree 6. Defaults unchanged (#185).
 - `@johnhenry/math-sample`: `gradient` / `normal` options for exact mesh normals and `adaptive: true` for `sampleSpaceCurve` (#113);
   `repeated: "star" | "degenerate"` on classified fixed points (#120).
 

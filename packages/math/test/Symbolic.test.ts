@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fc from "fast-check";
 import { Numerical } from "../src/Numerical.ts";
 import { Rational } from "../src/Rational.ts";
 import { Structure } from "../src/Structure.ts";
@@ -2256,4 +2257,94 @@ test("toString round-trips a negative constant in every operand position (issue 
               const tex = Symbolic.toLatex(e);
               assert.equal(Symbolic.evaluate(Symbolic.fromLatex(tex)), Symbolic.evaluate(e), tex);
             }
+});
+
+const EXACT = { exact: true } as const;
+const expandExact = (e: string) => Symbolic.toString(Symbolic.expand(e, EXACT));
+const factorExactText = (e: string, variable = "x") => Symbolic.toString(Symbolic.factor(e, variable, EXACT));
+
+test("expand with { exact: true } keeps rational constants as fractions (issue #185)", () => {
+  assert.equal(expandExact("(x+1/2)^2"), "x^2 + x + 1/4");
+  assert.equal(expandExact("(x/2+1/3)^3"), "x^3/8 + x^2/4 + x/6 + 1/27");
+  assert.equal(expandExact("(x-1)*(x+1)/3 + 1/3"), "x^2/3");
+  assert.equal(expandExact("sin((x+1/2)^2)"), "sin(x^2 + x + 1/4)");
+  assert.equal(expandExact("(a/2+b/3)^2"), "a^2/4 + a*b/3 + b^2/9");
+  // a constant denominator is distributed, whichever way the coefficient is written
+  for (const e of ["3/2*(x+1)", "3*(x+1)/2", "(3*x+3)/2"]) assert.equal(expandExact(e), "3*x/2 + 3/2", e);
+  assert.equal(expandExact("(2*x+1)/x"), "(2*x + 1)/x");
+  assert.equal(expandExact("(x+1)/0"), "(x + 1)/0");
+  // the default is as before
+  assert.equal(Symbolic.toString(Symbolic.expand("(x+1)/2", {})), "(x + 1)/2");
+  assert.equal(Symbolic.toString(Symbolic.expand("(x+1/2)^2", { exact: false })), "x^2 + x + 0.25");
+});
+
+test("factor with { exact: true } factors over the rationals (issue #185)", () => {
+  assert.equal(factorExactText("x^2-1/4"), "(x - 1/2)*(x + 1/2)");
+  assert.equal(factorExactText("y^2-1/9", "y"), "(y - 1/3)*(y + 1/3)");
+  assert.equal(factorExactText("x^2/2+1/2"), "(x^2 + 1)/2");
+  assert.equal(factorExactText("1-x^2"), "-((x - 1)*(x + 1))");
+  assert.equal(factorExactText("2*x^3-x^2+2*x-1"), "2*((x - 1/2)*(x^2 + 1))");
+  assert.equal(factorExactText("(x-1)^3*(x+2)^2"), "(x - 1)^3*(x + 2)^2");
+  assert.equal(factorExactText("x^2*(x-1/3)"), "x^2*(x - 1/3)");
+  // no float version of these: the coefficients are not integers
+  assert.equal(factorExactText("(x-1/2)*(x-1/3)"), "(x - 1/2)*(x - 1/3)");
+  assert.equal(factorExactText("(x-1/2)*(x-1/3)*(x-1/5)*(x+2/7)"), "(x - 1/2)*(x - 1/3)*(x - 1/5)*(x + 2/7)");
+  assert.equal(factorExactText("x^2-0.25"), "(x - 1/2)*(x + 1/2)");
+  // decimals are fractions before they are added up, not after (0.1 + 0.2 is 0.30000000000000004)
+  assert.equal(factorExactText("0.1*x^2 + 0.2*x^2 - 0.3"), "3*((x - 1)*(x + 1))/10");
+  assert.equal(factorExactText("x - 1.5 - 7/6"), "x - 8/3");
+  assert.equal(factorExactText("6/4"), "3/2");
+  assert.equal(factorExactText("x-x"), "0");
+});
+
+test("factor with { exact: true } leaves alone what has no rational factors", () => {
+  assert.equal(factorExactText("x^2-2"), "x^2 - 2");
+  assert.equal(factorExactText("x^7-1"), "x^7 - 1", "degree limit");
+  assert.equal(factorExactText("sin(x)"), "sin(x)");
+  assert.equal(factorExactText("x*y - y"), "x*y - y", "another variable");
+  assert.equal(factorExactText("x^2 - sqrt(2)/3"), "x^2 - sqrt(2)/3");
+  assert.equal(factorExactText("1/x + 1/3"), "1/x + 1/3");
+  assert.equal(factorExactText("x^2/0"), "x^2/0");
+  // two roots that differ by less than the float version's tolerance
+  assert.equal(factorExactText("(x-1/100000)*(x-1/100001)"), "(x - 1/100000)*(x - 1/100001)");
+  // 3^40 is not a safe integer, so the constant cannot be written
+  const huge = "(x-1/12157665459056928801)*(x-1)";
+  assert.doesNotThrow(() => factorExactText(huge));
+});
+
+test("factor with { exact: true } does not search the divisors of a large coefficient", () => {
+  // the divisor search would test 1e15 candidates
+  assert.equal(factorExactText("(x-10000019)*(x-10000079)*(x^2+1)"), "(x - 10000019)*(x - 10000079)*(x^2 + 1)");
+  assert.equal(factorExactText("x^3 - 1000000000000037"), "x^3 - 1000000000000037");
+});
+
+test("factor and expand with { exact: true } preserve the value and find every rational root", () => {
+  fc.assert(
+    fc.property(
+      fc.array(fc.tuple(fc.integer({ min: -30, max: 30 }), fc.integer({ min: 1, max: 12 })), {
+        minLength: 1,
+        maxLength: 4,
+      }),
+      fc.integer({ min: -9, max: 9 }).filter((n) => n !== 0),
+      fc.constantFrom("", "*(x^2+x+1)", "*(x^2-2)"),
+      (roots, scale, irreducible) => {
+        const source = `${scale}/7${roots.map(([p, q]) => `*(x-(${p}/${q}))`).join("")}${irreducible}`;
+        const expanded = Symbolic.expand(source, EXACT);
+        const factored = Symbolic.factor(expanded, "x", EXACT);
+        for (const x of [new Rational(2, 3), new Rational(-5), new Rational(7, 11)]) {
+          const expected = Symbolic.evaluateExact(source, { x }).toString();
+          assert.equal(Symbolic.evaluateExact(expanded, { x }).toString(), expected, source);
+          assert.equal(Symbolic.evaluateExact(factored, { x }).toString(), expected, source);
+        }
+        assert.deepEqual(Symbolic.factor(source, "x", EXACT), factored, source);
+        const text = Symbolic.toString(factored);
+        for (const [p, q] of roots) {
+          const root = new Rational(p, q);
+          const factor = p === 0 ? /(^|[^a-z])x(?! [+-])/ : `x ${p < 0 ? "+" : "-"} ${root.abs()})`;
+          assert.ok(typeof factor === "string" ? `${text})`.includes(factor) : factor.test(text), `${source}: ${text}`);
+        }
+      },
+    ),
+    { numRuns: 200, seed: 185 },
+  );
 });
