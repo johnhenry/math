@@ -144,6 +144,7 @@ export {
   type Expr,
   FUNCTION_NAMES,
   type FuncName,
+  type HostFunction,
   InfiniteSolutionsError,
   IntegrationSingularityError,
   NoClosedFormError,

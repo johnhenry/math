@@ -27,6 +27,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 - `@johnhenry/math`: `Symbolic.expand(expr, { exact: true })` and `Symbolic.factor(expr, variable, { exact: true })` keep
   fractions of integers as fractions: `(x+1/2)^2` is `x^2 + x + 1/4` and `x^2-1/4` is `(x - 1/2)*(x + 1/2)`. Exact `factor`
   finds every rational root of a polynomial with rational coefficients up to degree 6. Defaults unchanged (#185).
+- `@johnhenry/math`: `Symbolic.parse(src, { functions: { f: { params: ["t"], body } } })` (and `fromLatex`) reads calls of your
+  own functions, replacing `f(2)` by the body with 2 for `t`. New exported type `HostFunction` (#186).
 - `@johnhenry/math-sample`: `gradient` / `normal` options for exact mesh normals and `adaptive: true` for `sampleSpaceCurve` (#113);
   `repeated: "star" | "degenerate"` on classified fixed points (#120).
 
@@ -36,6 +38,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
   for a letter before `\operatorname{sech}` and the like. `arc\sin(x)` is therefore a product too: write `\arcsin(x)` (#187).
 - `@johnhenry/math`: `Symbolic.toString` and `toLatex` print a negative constant base in parentheses, `(-2)^x`, not `-2^x`,
   which means `-(2^x)`. `simplify` groups terms by that text and could cancel the two against each other (#188).
+- `@johnhenry/math`: `Symbolic.parse("toString(1)")`, or any other name from `Object.prototype`, throws like every unknown
+  name instead of returning a malformed node (#186).
 - `@johnhenry/math`: the shader helper `mx_cpow` handles a zero base as `ComplexNumber.power` does: `0^0` is 1, `0^b` is 0
   for `Re(b) > 0`, and NaN otherwise. It used to give NaN in all three cases (#117).
 - `@johnhenry/math`: `Rational.fromNumber` with the default limit (and so `Symbolic.evaluateExact`) no longer turns a tiny

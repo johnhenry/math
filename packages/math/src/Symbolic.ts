@@ -358,7 +358,10 @@ export class UndeclaredVariableError extends Error {
   }
 }
 
-/** Thrown by {@link Symbolic.parse} with `{ calls: "strict" }` when a name that is not a built-in function is called. */
+/**
+ * Thrown by {@link Symbolic.parse} with `{ calls: "strict" }` when a name is called that is neither a built-in function
+ * nor in {@link ParseOptions.functions}.
+ */
 export class UnknownFunctionError extends Error {
   /** The name as written, e.g. `"foo"` for `foo(2)`. */
   readonly functionName: string;
@@ -463,6 +466,14 @@ export interface OdeClosedFormResult {
   implicitRelation?: Expr;
 }
 
+/** A function supplied by the host program; see {@link ParseOptions.functions}. */
+export interface HostFunction {
+  /** Parameter names, in the order of the arguments. May be empty (`f()`). */
+  params: readonly string[];
+  /** What a call stands for, with the parameters as variables. */
+  body: Expr;
+}
+
 /** Options for {@link Symbolic.parse} and {@link Symbolic.fromLatex}. */
 export interface ParseOptions {
   /**
@@ -484,8 +495,8 @@ export interface ParseOptions {
 
   /**
    * `"strict"` makes a name followed by `(` a function call and nothing else: if the name is not in
-   * {@link FUNCTION_NAMES}, parsing throws {@link UnknownFunctionError} with the name and its position. By
-   * default `f(2)` is the product `f*2` under `implicitMultiplication`, and a plain `Unexpected token` error
+   * {@link FUNCTION_NAMES} or {@link ParseOptions.functions}, parsing throws {@link UnknownFunctionError} with the
+   * name and its position. By default `f(2)` is the product `f*2` under `implicitMultiplication`, and a plain `Unexpected token` error
    * without it.
    *
    * Under `implicitMultiplication` the name is the whole word before the `(`, so `x(x+1)`, `foo(2)`,
@@ -493,6 +504,30 @@ export interface ParseOptions {
    * and the constants `pi(x+1)` and `e(x+1)` are still products.
    */
   calls?: "strict";
+
+  /**
+   * Functions of your own, by name. A call is replaced by the function's body with the arguments in place of the
+   * parameters, so the result is an ordinary `Expr` with no trace of the call: with
+   * `{ f: { params: ["t"], body: Symbolic.parse("t^2 + x") } }`, `f(2)` is `2^2 + x`.
+   *
+   * - A call needs exactly as many arguments as there are parameters; otherwise parsing throws.
+   * - A name must be an identifier that is not in {@link FUNCTION_NAMES} and not `pi` or `e`: built-in functions
+   *   cannot be redefined. A parameter cannot be called `pi` or `e`. Both are checked before parsing.
+   * - A body is an `Expr`, so it has no calls left in it. For a function that uses another one, parse its body with
+   *   the other in `functions`; it keeps that definition if the other one is replaced later. A function cannot
+   *   call itself.
+   * - A variable of the body that is not a parameter stays a free variable, the same one as in the surrounding
+   *   text. If a `sum` or `product` around the call has an index of that name, parsing throws, because the index
+   *   would take its place. An index inside the body is renamed when an argument contains a variable of that name.
+   * - An argument is repeated for every use of its parameter, so the size of nested calls can grow exponentially.
+   *
+   * Under `implicitMultiplication` a name followed by `(` is a call wherever the name starts, as for the built-in
+   * functions: `2f(x)` and `xf(x)` are products with a call of `f`. A name of several letters needs its `(`, also at
+   * the start of a longer run: `foo` and `foox` throw when `foo` is a function.
+   * With `calls: "strict"` these names are known. `fromLatex` reads `f(x)`, `f\left(x\right)` and
+   * `\operatorname{f}(x)`; other brackets (`f{x}`, `f\frac12`) are not a call.
+   */
+  functions?: Readonly<Record<string, HostFunction>>;
 }
 
 /** Options for {@link Symbolic.simplify}, {@link Symbolic.expand} and {@link Symbolic.factor}. */
@@ -509,7 +544,8 @@ export class Symbolic {
   /**
    * Parse an expression string such as `"sin(x^2) + 3*x"` into an AST.
    * Pass `{ implicitMultiplication: true }` to also read `2x`, `x y` and `2(x+1)`, and `{ calls: "strict" }` to
-   * throw {@link UnknownFunctionError} for `f(2)` when `f` is not a built-in function; see {@link ParseOptions}.
+   * throw {@link UnknownFunctionError} for `f(2)` when `f` is not a known function. `{ functions }` supplies functions
+   * of your own. See {@link ParseOptions}.
    */
   static parse(input: string, options: ParseOptions = {}): Expr {
     return new Parser(input, options ?? {}).parse();
@@ -1852,6 +1888,47 @@ function subst(e: Expr, name: string, r: Expr): Expr {
       const body = e.variable === name ? e.body : subst(e.body, name, r);
       return e.type === "sum" ? sumExpr(e.variable, from, to, body) : productExpr(e.variable, from, to, body);
     }
+  }
+}
+
+/**
+ * `body` with every parameter in `args` replaced at once (so `f(b, a)` can swap two names). An index of a `sum` or
+ * `product` in `body` hides a parameter of the same name, and is renamed when an argument put under it has a free
+ * variable of its name.
+ */
+function substituteArguments(body: Expr, args: ReadonlyMap<string, Expr>): Expr {
+  const go = (e: Expr): Expr => substituteArguments(e, args);
+  switch (body.type) {
+    case "const":
+      return body;
+    case "var":
+      return args.get(body.name) ?? body;
+    case "neg":
+    case "func":
+      return { ...body, arg: go(body.arg) };
+    case "pow":
+      return pow(go(body.base), go(body.exp));
+    case "piecewise":
+      return piecewise(
+        body.branches.map((br) => ({ cond: go(br.cond), expr: go(br.expr) })),
+        go(body.otherwise),
+      );
+    case "sum":
+    case "product": {
+      const bodyVariables = collectFreeVars(body.body);
+      const inner = new Map([...args].filter(([name]) => name !== body.variable && bodyVariables.has(name)));
+      const inserted = new Set<string>();
+      for (const arg of inner.values()) collectFreeVars(arg, inserted);
+      let variable = body.variable;
+      if (inserted.has(variable)) {
+        const stem = variable.replace(/_.*$/, "") || "i"; // `i_1`, a name implicit multiplication can read too
+        for (let n = 1; inserted.has(variable) || bodyVariables.has(variable); n++) variable = `${stem}_${n}`;
+        inner.set(body.variable, v(variable));
+      }
+      return { ...body, variable, from: go(body.from), to: go(body.to), body: substituteArguments(body.body, inner) };
+    }
+    default:
+      return { ...body, left: go(body.left), right: go(body.right) };
   }
 }
 
@@ -4129,6 +4206,7 @@ function bareArgumentEnd(s: string, start: number): number {
 function transformLatex(s: string, opts: ParseOptions = {}): string {
   const implicit = opts.implicitMultiplication === true;
   const strictCalls = opts.calls === "strict";
+  const hostFunctions = Object.keys(opts.functions ?? {});
   let out = "";
   let i = 0;
 
@@ -4137,8 +4215,23 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
    * `a\\sin(x)` would come out as `asin(x)`. `next` is what the infix text goes on with: a name has to be kept
    * apart always, but a `(` only with strict calls, where `x\\frac12` would read as a call of `x` (by default
    * `x(...)` is a product anyway, and `sin\\frac{x}{2}` or `sin{x}`, with the name typed as letters, is a call).
+   * A function of the host's is called with `(...)` only, so `f\\frac12` is a product, or an error where products
+   * have to be written out.
    */
   const separate = (next: "name" | "(" = "name"): void => {
+    if (next === "(" && hostFunctions.length > 0) {
+      const word = /[a-zA-Z_]\w*(?=\s*$)/.exec(out)?.[0] ?? "";
+      const called = hostFunctions.find((name) => {
+        if (!implicit) return word === name;
+        // with a function `n`, `sin{x}` is still a call of `sin`
+        return word.endsWith(name) && !FUNCTION_NAMES.some((f) => f.length > name.length && word.endsWith(f));
+      });
+      if (called !== undefined) {
+        if (!implicit) throw new Error(`Function ${called} needs parentheses: ${called}(...)`);
+        out += "*";
+        return;
+      }
+    }
     if (implicit && (strictCalls || next === "name") && /\w\s*$/.test(out)) out += "*";
   };
 
@@ -4314,6 +4407,14 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
       }
       if (cmd === "\\operatorname") {
         const opName = readGroup();
+        if (hostFunctions.includes(opName)) {
+          while (s[i] === " ") i++;
+          if (s[i] !== "(") throw new Error(`Function ${opName} needs parentheses: ${opName}(...)`);
+          const { content, next } = extractGroup(s, i);
+          i = next;
+          out += `${opName}(${transformLatex(content, opts)})`;
+          continue;
+        }
         const binaryName = OPERATORNAME_BINARY_FUNC_NAMES[opName];
         if (binaryName) {
           const [left, right] = readArgPair();
@@ -5244,14 +5345,45 @@ function limitAt(e: Expr, x: string, point: number, direction: "left" | "right" 
 /** Every name the parser treats as a function, longest first, so `asinh(` is not read as `a*sinh(`. */
 const FUNCTION_NAMES_LONGEST_FIRST: string[] = [...FUNCTION_NAMES].sort((a, b) => b.length - a.length);
 
+/** `functions` of {@link ParseOptions} as a map, checked. */
+function hostFunctionMap(functions: ParseOptions["functions"]): Map<string, HostFunction> {
+  const map = new Map(Object.entries(functions ?? {}));
+  const isName = (name: unknown): boolean => typeof name === "string" && /^[a-zA-Z_]\w*$/.test(name);
+  for (const [name, definition] of map) {
+    if (!isName(name)) throw new Error(`functions: "${name}" is not a valid function name`);
+    if (name === "pi" || name === "e" || FUNCTION_NAMES.includes(name)) {
+      throw new Error(`functions: ${name} is built in and cannot be redefined`);
+    }
+    const { params, body } = definition ?? {};
+    if (!Array.isArray(params) || typeof body !== "object" || body === null) {
+      throw new Error(`functions: ${name} needs { params: string[], body: Expr }`);
+    }
+    for (const param of params) {
+      if (!isName(param)) throw new Error(`functions: "${param}" is not a valid parameter name of ${name}`);
+      if (param === "pi" || param === "e") throw new Error(`functions: ${name} cannot have a parameter named ${param}`);
+    }
+    if (new Set(params).size < params.length) throw new Error(`functions: ${name} has two parameters of the same name`);
+  }
+  return map;
+}
+
 class Parser {
   private readonly s: string;
   private readonly implicit: boolean;
   /** With strict calls, the index in the input of each character of `s`; null otherwise. */
   private readonly origin: number[] | null;
+  private readonly functions: Map<string, HostFunction>;
+  private readonly namesLongestFirst: string[];
+  /** The indices of the `sum`s and `product`s whose body is being parsed. */
+  private readonly indices: string[] = [];
   private pos = 0;
 
   constructor(input: string, options: ParseOptions = {}) {
+    this.functions = hostFunctionMap(options.functions);
+    this.namesLongestFirst =
+      this.functions.size === 0
+        ? FUNCTION_NAMES_LONGEST_FIRST
+        : [...FUNCTION_NAMES, ...this.functions.keys()].sort((a, b) => b.length - a.length);
     this.implicit = options.implicitMultiplication === true;
     // With implicit multiplication, white space between two numbers is a product (`2 3`), not one number.
     // The `*` replaces the first space, so every other character keeps its index.
@@ -5261,7 +5393,7 @@ class Parser {
   }
 
   /**
-   * Strict calls: throw if the word at `this.pos` is followed by `(` and is not a built-in name. The word is read
+   * Strict calls: throw if the word at `this.pos` is followed by `(` and is not the name of a function. The word is read
    * as the input spells it (`x sin(x)` is two words, `xsin(x)` is one), before implicit multiplication splits it.
    */
   private rejectUnknownCall(): void {
@@ -5271,7 +5403,8 @@ class Parser {
     let length = 1;
     while (length < word.length && (!this.implicit || this.origin[this.pos + length] === start + length)) length++;
     const name = word.slice(0, length);
-    if (this.s[this.pos + length] !== "(" || name === "pi" || name === "e" || FUNCTION_NAMES.includes(name)) return;
+    if (this.s[this.pos + length] !== "(" || name === "pi" || name === "e") return;
+    if (FUNCTION_NAMES.includes(name) || this.functions.has(name)) return;
     throw new UnknownFunctionError(name, start);
   }
 
@@ -5293,6 +5426,29 @@ class Parser {
       args.push(this.expr());
     }
     return args;
+  }
+
+  /** The argument list of a function of the host's, and what the call stands for; `this.pos` is at the `(`. */
+  private hostCall(name: string, { params, body }: HostFunction): Expr {
+    this.pos++;
+    const args = this.peek() === ")" ? [] : this.argList();
+    if (this.peek() !== ")") throw new Error("Expected ')'");
+    this.pos++;
+    if (args.length !== params.length) {
+      const expected = `${params.length} argument${params.length === 1 ? "" : "s"}`;
+      const names = params.length > 0 ? ` (${params.join(", ")})` : "";
+      throw new Error(`${name}() expects ${expected}${names}, got ${args.length}`);
+    }
+    if (this.indices.length > 0) {
+      const free = collectFreeVars(body);
+      const captured = this.indices.find((index) => free.has(index) && !params.includes(index));
+      if (captured !== undefined) {
+        throw new Error(
+          `${name}() uses the variable ${captured}, which is the index of a sum or product around the call; rename the index`,
+        );
+      }
+    }
+    return substituteArguments(body, new Map(params.map((param, i) => [param, args[i]])));
   }
 
   /**
@@ -5375,7 +5531,9 @@ class Parser {
     const to = this.comparison();
     if (this.peek() !== ",") throw new Error("Expected ','");
     this.pos++;
+    this.indices.push(variable);
     const body = this.comparison();
+    this.indices.pop();
     if (this.peek() !== ")") throw new Error("Expected ')'");
     this.pos++;
     return kind === "sum" ? sumExpr(variable, from, to, body) : productExpr(variable, from, to, body);
@@ -5414,9 +5572,9 @@ class Parser {
   private implicitIdentifier(): string {
     const rest = this.s.slice(this.pos);
     const run = /^[a-zA-Z]+/.exec(rest)?.[0] ?? "";
-    const call = FUNCTION_NAMES_LONGEST_FIRST.find((f) => rest.startsWith(f) && rest[f.length] === "(");
+    const call = this.namesLongestFirst.find((f) => rest.startsWith(f) && rest[f.length] === "(");
     if (call) return call;
-    const bare = FUNCTION_NAMES_LONGEST_FIRST.find((f) => f.length > 1 && run.startsWith(f));
+    const bare = this.namesLongestFirst.find((f) => f.length > 1 && run.startsWith(f));
     if (bare) throw new Error(`Function ${bare} needs parentheses: ${bare}(...)`);
     if (rest.startsWith("pi")) return "pi";
     const sub = /^[a-zA-Z]_(?:\d+|[a-zA-Z])/.exec(rest);
@@ -5465,6 +5623,8 @@ class Parser {
       this.rejectUnknownCall();
       const name = this.implicit ? this.implicitIdentifier() : idMatch[0];
       this.pos += name.length;
+      const hostFunction = this.peek() === "(" ? this.functions.get(name) : undefined;
+      if (hostFunction) return this.hostCall(name, hostFunction);
       if ((name === "log" || name === "clamp") && this.peek() === "(") {
         this.pos++;
         const args = this.argList();
@@ -5500,7 +5660,9 @@ class Parser {
       }
       const canonical: FuncName | undefined = (FUNCS as string[]).includes(name)
         ? (name as FuncName)
-        : FUNC_ALIASES[name];
+        : Object.hasOwn(FUNC_ALIASES, name)
+          ? FUNC_ALIASES[name]
+          : undefined;
       if (canonical && this.peek() === "(") {
         this.pos++;
         const arg = this.expr();
