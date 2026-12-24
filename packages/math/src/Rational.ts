@@ -18,8 +18,8 @@ const toBig = (x: bigint | number): bigint => {
   return BigInt(x);
 };
 
-/** The exact value of a finite number's shortest decimal form, e.g. `-1.5e-7` is `-15/100000000`. */
-function fromDecimalString(value: number): Rational {
+/** The exact value of a finite number's shortest decimal form, e.g. `-1.5e-7` is `-15/100000000`. Not exported from the package. */
+export function fromDecimalString(value: number): Rational {
   const [mantissa, exponent = "0"] = String(value).split("e");
   const [whole, fraction = ""] = mantissa.split(".");
   const scale = Number(exponent) - fraction.length;

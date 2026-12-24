@@ -214,3 +214,11 @@ test("outlierIndices is empty when residuals are identical", () => {
   assert.deepEqual(Regression.outlierIndices([1, 2, 3], [3, 5, 7], 2, 1), []);
   assert.deepEqual(Regression.outlierIndices([], [], 1, 0), []);
 });
+
+test("#112 leastSquares still fits when the model does not respond to one parameter", () => {
+  const xs = [0, 1, 2, 3, 4];
+  const fit = Regression.leastSquares((p) => xs.map((x) => p[0] * x - 3 * x), [1, 5]);
+  assert.ok(fit.success);
+  assert.ok(Math.abs(fit.x[0] - 3) < 1e-6);
+  assert.equal(fit.x[1], 5);
+});

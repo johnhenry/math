@@ -71,3 +71,24 @@ test("linear regression recovers a perfect line", () => {
   assert.ok(close(f(10), 21, 1e-9));
   assert.ok(close(correlation(x, y), 1, 1e-9));
 });
+
+test("#112 percentile with { type: 7 } matches numpy.quantile; the default rule is unchanged", () => {
+  const data = v(15, 20, 35, 40, 50, 3.5, -2);
+  const expected: Array<[number, number]> = [
+    [0, -2],
+    [0.1, 1.3000000000000007],
+    [0.25, 9.25],
+    [0.33, 14.77],
+    [0.5, 20],
+    [0.9, 44],
+    [1, 50],
+  ];
+  for (const [q, want] of expected) assert.ok(Math.abs(percentile(data, q, { type: 7 }) - want) < 1e-12, `q=${q}`);
+  assert.equal(percentile(v(7), 0.3, { type: 7 }), 7);
+  assert.ok(Number.isNaN(percentile(v(), 0.5, { type: 7 })));
+  assert.throws(() => percentile(data, 0.5, { type: 6 as 7 }), RangeError);
+  // rank n * (length + 1), midpoint between ranks
+  assert.equal(percentile(v(1, 2, 3, 4), 0.25), 1.5);
+  assert.equal(percentile(v(1, 2, 3, 4), 0.25, {}), 1.5);
+  assert.equal(percentile(v(1, 2, 3, 4), 0.25, { type: 7 }), 1.75);
+});

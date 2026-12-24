@@ -12,6 +12,8 @@ test("toGLSL real: golden expressions", () => {
   assert.equal(glsl("x^3").expression, "(x * x * x)");
   assert.equal(glsl("x^7").expression, "(sign(x) * pow(abs(x), 7.0))");
   assert.equal(glsl("x^0.5").expression, "pow(x, 0.5)");
+  assert.equal(glsl("x^-7").expression, "(sign(x) * pow(abs(x), (-7.0)))");
+  assert.equal(glsl("x^6").expression, "pow(abs(x), 6.0)");
   assert.equal(glsl("ln(x) + log10(x)").expression, "(log(x) + (log(x) / 2.302585092994046))");
   assert.equal(glsl("atan2(x, 2)").expression, "atan(x, 2.0)");
   assert.equal(glsl("1e-7 * x").expression, "(1.0e-7 * x)");
@@ -184,4 +186,60 @@ test("#119 round is emitted as floor(x + 0.5), which is what Math.round computes
   for (const x of [-2.5, -1.5, -0.5, -0.2, 0, 0.5, 1.5, 2.5, 2.4999, 1e6 + 0.5]) {
     assert.equal(Math.floor(x + 0.5), Symbolic.evaluate("round(x)", { x }) + 0, `x = ${x}`);
   }
+});
+
+test("#118 real: an integer power of a compound base goes through mx_powi, so the base is written once", () => {
+  for (const f of [Symbolic.toGLSL, Symbolic.toWGSL]) {
+    const compound = (k: string) => f(`(x + 1)^${k}`);
+    for (const k of ["2", "3", "4", "5", "7", "-2", "-3", "-7"]) {
+      const out = compound(k);
+      assert.equal(out.expression, `mx_powi((x + 1.0), ${k})`);
+      assert.match(out.helpers, /mx_powi\(/);
+    }
+    // forms that write the base once already are unchanged and need no helper
+    assert.equal(compound("0").expression, "1.0");
+    assert.equal(compound("1").expression, "(x + 1.0)");
+    assert.equal(compound("-1").expression, "(1.0 / ((x + 1.0)))");
+    assert.equal(compound("6").expression, "pow(abs((x + 1.0)), 6.0)");
+    assert.equal(compound("0.5").expression, "pow((x + 1.0), 0.5)");
+    assert.equal(compound("6").helpers, "");
+    // simple bases: a variable or a number, with or without a sign
+    assert.equal(f("x^3").expression, "(x * x * x)");
+    assert.equal(f("x^3").helpers, "");
+    assert.equal(f("2^3").helpers, "");
+    assert.equal(f("(-2)^3").helpers, "");
+    // nesting stays linear in the size of the input
+    assert.equal(f("((x^2 + 1)^2 + 1)^2").expression, "mx_powi((mx_powi(((x * x) + 1.0), 2) + 1.0), 2)");
+  }
+  // an exponent that does not fit the helper's 32-bit integer keeps the pow form
+  assert.equal(glsl("(x + 1)^2147483649").helpers, "");
+});
+
+test("#118 mx_powi: golden helper text, emitted once and before the function that uses it", () => {
+  const g = glsl("(x + 1)^3 + (x + 2)^2", { functionName: "f" });
+  assert.equal(
+    g.helpers,
+    "float mx_powi(float x, int n) {\n  int k = n < 0 ? -n : n;\n  float r = 1.0;\n  float s = x;\n  for (int j = 0; j < 31; j++) {\n    if (k == 0) break;\n    if ((k & 1) == 1) r = r * s;\n    s = s * s;\n    k = k >> 1;\n  }\n  return n < 0 ? 1.0 / r : r;\n}",
+  );
+  assert.equal(
+    g.source,
+    `${g.helpers}\n\nfloat f(float x) {\n  return (mx_powi((x + 1.0), 3) + mx_powi((x + 2.0), 2));\n}`,
+  );
+  assert.equal(
+    Symbolic.toWGSL("(x + 1)^3").helpers,
+    "fn mx_powi(x: f32, n: i32) -> f32 {\n  var k: i32 = abs(n);\n  var r: f32 = 1.0;\n  var s: f32 = x;\n  for (var j: i32 = 0; j < 31; j = j + 1) {\n    if (k == 0) { break; }\n    if ((k & 1) == 1) { r = r * s; }\n    s = s * s;\n    k = k >> 1u;\n  }\n  if (n < 0) { return 1.0 / r; }\n  return r;\n}",
+  );
+});
+
+test("#117 mx_cpow: golden helper text", () => {
+  const cpow = (r: { helpers: string }) => r.helpers.slice(r.helpers.search(/(vec2|fn) mx_cpow\(/));
+  const options = { complex: true, variables: ["z", "w"] };
+  assert.equal(
+    cpow(Symbolic.toGLSL("z^w", options)),
+    "vec2 mx_cpow(vec2 a, vec2 b) {\n  if (a.x == 0.0 && a.y == 0.0) {\n    if (b.x == 0.0 && b.y == 0.0) { return vec2(1.0, 0.0); }\n    if (b.x > 0.0) { return vec2(0.0, 0.0); }\n    return vec2(a.x / a.x, a.x / a.x);\n  }\n  return mx_cexp(mx_cmul(b, mx_cln(a)));\n}",
+  );
+  assert.equal(
+    cpow(Symbolic.toWGSL("z^w", options)),
+    "fn mx_cpow(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {\n  if (a.x == 0.0 && a.y == 0.0) {\n    if (b.x == 0.0 && b.y == 0.0) { return vec2<f32>(1.0, 0.0); }\n    if (b.x > 0.0) { return vec2<f32>(0.0, 0.0); }\n    return vec2<f32>(a.x / a.x, a.x / a.x);\n  }\n  return mx_cexp(mx_cmul(b, mx_cln(a)));\n}",
+  );
 });

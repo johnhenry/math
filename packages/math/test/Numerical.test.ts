@@ -187,3 +187,18 @@ test("levenbergMarquardt reports converged:true for realistic (noisy, non-exact-
   assert.ok(result.residualNorm > 1e-6, "a real dataset's best fit has a genuinely nonzero residual");
   assert.ok(result.residualNorm < 2, "but still a reasonably good fit, not a divergence");
 });
+
+test("#112 levenbergMarquardt still fits when the model does not respond to one parameter", () => {
+  // JᵀJ has a zero row and column for it, and MatrixMath.solve now throws for a singular matrix.
+  const xs = [0, 1, 2, 3, 4];
+  const ys = xs.map((x) => 3 * x);
+  const unused = Numerical.levenbergMarquardt((x, p) => p[0] * x, [1, 5], xs, ys);
+  assert.ok(unused.converged);
+  assert.ok(Math.abs(unused.params[0] - 3) < 1e-6);
+  assert.equal(unused.params[1], 5);
+  // the rate has no effect until the amplitude leaves 0
+  const decay = xs.map((x) => 2 * Math.exp(-0.5 * x));
+  const start = Numerical.levenbergMarquardt((x, p) => p[0] * Math.exp(p[1] * x), [0, -0.1], xs, decay);
+  assert.ok(start.converged);
+  assert.ok(Math.abs(start.params[0] - 2) < 1e-4 && Math.abs(start.params[1] + 0.5) < 1e-4);
+});

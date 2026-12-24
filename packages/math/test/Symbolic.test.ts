@@ -2109,3 +2109,55 @@ test("evaluate gives NaN for an unbound variable, and throws with declaredVariab
   assert.ok(Number.isNaN(Symbolic.evaluate("a+1", {})));
   assert.throws(() => Symbolic.evaluate("a+1", {}, { declaredVariables: [] }), UndeclaredVariableError);
 });
+
+test("#107 evaluateExact throws for pi and e", () => {
+  for (const source of ["pi", "2*pi", "e", "x + e", "-pi", "x^pi"]) {
+    assert.throws(
+      () => Symbolic.evaluateExact(source, { x: Rational.One }),
+      /"(pi|e)" is not exactly representable as a Rational/,
+      source,
+    );
+  }
+  assert.throws(() => Symbolic.evaluateExact({ type: "const", value: Math.PI }), /"pi"/);
+  // a branch that is not taken is not evaluated
+  assert.equal(Symbolic.evaluateExact("piecewise(1 < 2, 1/2, pi)").toString(), "1/2");
+});
+
+test("#107 evaluateExact reads a constant as a small fraction when that round-trips, else as its shortest decimal", () => {
+  const exact = (value: number) => Symbolic.evaluateExact({ type: "const", value }).toString();
+  assert.equal(exact(1.234e-4), "617/5000000");
+  assert.equal(exact(1e-7), "1/10000000");
+  assert.equal(exact(3.14159265), "62831853/20000000");
+  assert.equal(exact(-1.234e-4), "-617/5000000");
+  assert.equal(exact(1e21), "1000000000000000000000");
+  // unchanged: these convert back to the same double as a small fraction
+  assert.equal(exact(0.1), "1/10");
+  assert.equal(exact(0.25), "1/4");
+  assert.equal(exact(1 / 7), "1/7");
+  assert.equal(Symbolic.evaluateExact(Symbolic.simplify("1/7")).toString(), "1/7"); // simplify folds it to a float (#110)
+  assert.equal(Symbolic.evaluateExact("1.234e-4 * x", { x: new Rational(2n) }).toString(), "617/2500000");
+  // Rational.fromNumber itself is unchanged
+  assert.equal(Rational.fromNumber(1.234e-4).toString(), "11/89141");
+  assert.equal(Rational.fromNumber(Math.PI).toString(), "1146408/364913");
+});
+
+test("#112 solveSystemNumeric reports a singular Jacobian as SystemDidNotConvergeError", () => {
+  assert.throws(
+    () => Symbolic.solveSystemNumeric(["x + y - 2", "x + y - 3"], ["x", "y"], [0, 0]),
+    SystemDidNotConvergeError,
+  );
+});
+
+test("#112 solveSystem keeps throwing SingularSystemError, and solves a badly scaled regular system", () => {
+  assert.throws(() => Symbolic.solveSystem(["x + y - 2", "2*x + 2*y - 4"], ["x", "y"]), SingularSystemError);
+  const { x, y } = Symbolic.solveSystem(["1000000*x + y - 1000001", "x - y"], ["x", "y"]);
+  assert.ok(Math.abs(x - 1) < 1e-9 && Math.abs(y - 1) < 1e-9);
+});
+
+test("#112 solveOde2ndOrderConstCoeff solves initial conditions given far from 0", () => {
+  // y'' - y = 0 with y(30) = 1, y'(30) = 0 is cosh(x - 30); the e^-30 column used to be dropped
+  const y = Symbolic.solveOde2ndOrderConstCoeff(1, 0, -1, 30, 1, 0);
+  for (const x of [28, 30, 31]) {
+    assert.ok(Math.abs(Symbolic.evaluate(y, { x }) - Math.cosh(x - 30)) < 1e-9);
+  }
+});

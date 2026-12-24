@@ -174,6 +174,88 @@ test("complex: emitted helpers and expressions compute what ComplexNumber comput
   }
 });
 
+test("#118 mx_powi computes what Symbolic.evaluate computes", () => {
+  const point = (x: number) => ({ x, y: Y });
+  for (const source of [
+    ...["2", "3", "4", "5", "7", "31", "101", "-2", "-3", "-4", "-5", "-7", "-31"].map((k) => `(x / 3 + 0.4)^${k}`),
+    "sin(x)^3 + cos(x)^2",
+    "((x^2 - y)^3 - 1)^2",
+    "(-x)^3",
+  ]) {
+    for (const dialect of DIALECTS) {
+      const out = compile(source, dialect, { variables: ["x", "y"] });
+      assert.match(out.helpers, /mx_powi/, source);
+      for (const { precision, tolerance } of PRECISIONS) {
+        const program = new ShaderProgram(out.helpers, { precision });
+        for (const x of POINTS) {
+          const want = Symbolic.evaluate(source, point(x));
+          if (precision === "f32" && !Number.isFinite(Math.fround(want))) continue; // past the largest f32
+          const got = program.evaluate(out.expression, point(x)) as number;
+          // f32 loses relative precision with the size of the exponent and in the subtractions
+          const allowed = precision === "f32" ? tolerance * 10 : tolerance;
+          assert.ok(
+            close(got, want, allowed),
+            `${source} at x=${x} (${dialect}, ${precision}): ${got}, evaluate ${want}`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("#118 mx_powi at zero, at 0 and at the largest exponents", () => {
+  for (const dialect of DIALECTS) {
+    const program = new ShaderProgram(compile("(x + 1)^3", dialect).helpers, { precision: "f64" });
+    const powi = (x: number, n: number) => program.call("mx_powi", x, n);
+    assert.equal(powi(0, 3), 0);
+    assert.equal(powi(0, 0), 1);
+    assert.equal(powi(0, -2), Number.POSITIVE_INFINITY);
+    assert.equal(powi(-1, 2147483647), -1);
+    assert.equal(powi(-1, -2147483647), -1);
+    assert.equal(powi(2, 10), 1024);
+    assert.equal(powi(-2, 9), -512);
+  }
+});
+
+test("#117 a zero base in mx_cpow gives what ComplexNumber.power gives", () => {
+  const zero = new ComplexNumber(0, 0);
+  for (const dialect of DIALECTS) {
+    const out = compile("z^w", dialect, { complex: true, variables: ["z", "w"] });
+    for (const { precision } of PRECISIONS) {
+      const program = new ShaderProgram(out.helpers, { precision });
+      for (const [re, im] of [
+        ...[[0, 0]], // 1
+        ...[
+          [0.5, 0],
+          [2, 0],
+          [1, 3],
+          [0.25, -2],
+        ], // 0
+        ...[
+          [-1, 0],
+          [-0.5, 0],
+          [0, 1],
+          [0, -2],
+          [-1, 2],
+        ], // NaN
+      ]) {
+        const want = zero.power(new ComplexNumber(re, im));
+        for (const base of [
+          { x: 0, y: 0 },
+          { x: -0, y: 0 },
+        ]) {
+          const got = program.evaluate(out.expression, { z: base, w: { x: re, y: im } }) as Vec2;
+          assert.deepEqual([got.x, got.y], [want.value, want.iValue], `0^(${re}+${im}i) (${dialect}, ${precision})`);
+        }
+      }
+      // a base that is only partly zero still goes through the logarithm
+      const i = program.evaluate(out.expression, { z: { x: 0, y: 1 }, w: { x: 2.5, y: 0 } }) as Vec2;
+      const want = new ComplexNumber(0, 1).power(2.5);
+      assert.ok(close(i.x, want.value, 2e-4) && close(i.y, want.iValue, 2e-4));
+    }
+  }
+});
+
 test("complex: mx_cpowi agrees with repeated multiplication for every exponent it is emitted for", () => {
   for (const dialect of DIALECTS) {
     const out = compile("z^3", dialect, { complex: true });

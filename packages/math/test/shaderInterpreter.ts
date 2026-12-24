@@ -4,8 +4,8 @@
  * (against `Symbolic.evaluate` and `ComplexNumber`), not only for how it is spelled. No GPU or validator needed.
  *
  * It is not a shader validator: it accepts only the constructs the compiler emits (float/int/vec2 values, the
- * builtins listed in BUILTINS, `let`/`var`/typed declarations, assignment, `if`, a counted `for`, `return`, the
- * ternary and `select`) and throws `ShaderInterpreterError` on anything else, so a new construct in the emitter
+ * builtins listed in BUILTINS, `let`/`var`/typed declarations, assignment, `if`, a counted `for`, `break`, `return`,
+ * the ternary and `select`) and throws `ShaderInterpreterError` on anything else, so a new construct in the emitter
  * fails loudly here instead of being skipped. Types are not checked, and `int` and `float` share one number type.
  *
  * `precision: "f32"` rounds every arithmetic result and builtin result to a 32-bit float (`Math.fround`), which
@@ -44,6 +44,7 @@ type Stmt =
   | { t: "decl"; name: string; init: Ast }
   | { t: "assign"; name: string; value: Ast }
   | { t: "return"; value: Ast }
+  | { t: "break" }
   | { t: "if"; cond: Ast; body: Stmt[] }
   | { t: "for"; init: Stmt; cond: Ast; update: Stmt; body: Stmt[] };
 
@@ -54,7 +55,7 @@ interface Fn {
 }
 
 const TYPES = new Set(["float", "int", "vec2", "f32", "i32"]);
-const PUNCT = ["->", "++", "<=", ">=", "==", "!=", ">>", ..."(){},;:?+-*/<>&=."];
+const PUNCT = ["&&", "->", "++", "<=", ">=", "==", "!=", ">>", ..."(){},;:?+-*/<>&=."];
 
 function tokenize(source: string): string[] {
   // the only generic the emitter writes is vec2<f32>; fold it so `<` is always a comparison
@@ -191,6 +192,10 @@ class Parser {
       this.expect(";");
       return { t: "return", value };
     }
+    if (this.eat("break")) {
+      this.expect(";");
+      return { t: "break" };
+    }
     if (this.eat("if")) {
       this.expect("(");
       const cond = this.expr();
@@ -212,7 +217,7 @@ class Parser {
     return s;
   }
 
-  // C precedence, lowest first: ?:  &  == !=  < <= > >=  >>  + -  * /  unary  postfix
+  // C precedence, lowest first: ?:  &&  &  == !=  < <= > >=  >>  + -  * /  unary  postfix
   expr(): Ast {
     const c = this.binary(0);
     if (!this.eat("?")) return c;
@@ -221,7 +226,15 @@ class Parser {
     return { t: "tern", c, a, b: this.expr() };
   }
 
-  private static readonly LEVELS = [["&"], ["==", "!="], ["<", "<=", ">", ">="], [">>"], ["+", "-"], ["*", "/"]];
+  private static readonly LEVELS = [
+    ["&&"],
+    ["&"],
+    ["==", "!="],
+    ["<", "<=", ">", ">="],
+    [">>"],
+    ["+", "-"],
+    ["*", "/"],
+  ];
 
   private binary(level: number): Ast {
     const ops = Parser.LEVELS[level];
@@ -301,6 +314,9 @@ const UNARY: Record<string, (x: number) => number> = {
   round: roundEven,
 };
 
+/** What a `break` statement leaves behind; caught by the enclosing `for`. */
+const BREAK = Symbol("break");
+
 class Returned {
   readonly value: ShaderValue;
   constructor(value: ShaderValue) {
@@ -351,11 +367,12 @@ export class ShaderProgram {
       throw new ShaderInterpreterError(`${name} takes ${f.params.length} arguments, got ${args.length}`);
     const scope = new Map<string, ShaderValue>(f.params.map((p, k) => [p, args[k] as ShaderValue]));
     const out = this.run(f.body, scope);
+    if (out === BREAK) throw new ShaderInterpreterError(`${name} has a break outside a loop`);
     if (!out) throw new ShaderInterpreterError(`${name} ended without returning`);
     return out.value;
   }
 
-  private run(body: Stmt[], scope: Map<string, ShaderValue>): Returned | undefined {
+  private run(body: Stmt[], scope: Map<string, ShaderValue>): Returned | typeof BREAK | undefined {
     for (const s of body) {
       const out = this.exec(s, scope);
       if (out) return out;
@@ -363,7 +380,7 @@ export class ShaderProgram {
     return undefined;
   }
 
-  private exec(s: Stmt, scope: Map<string, ShaderValue>): Returned | undefined {
+  private exec(s: Stmt, scope: Map<string, ShaderValue>): Returned | typeof BREAK | undefined {
     switch (s.t) {
       case "decl":
         scope.set(s.name, this.value(s.init, scope));
@@ -374,6 +391,8 @@ export class ShaderProgram {
         return undefined;
       case "return":
         return new Returned(this.value(s.value, scope));
+      case "break":
+        return BREAK;
       case "if":
         return this.truth(s.cond, scope) ? this.run(s.body, scope) : undefined;
       case "for": {
@@ -381,6 +400,7 @@ export class ShaderProgram {
         for (let guard = 0; this.truth(s.cond, scope); guard++) {
           if (guard > 4096) throw new ShaderInterpreterError("loop did not terminate");
           const out = this.run(s.body, scope);
+          if (out === BREAK) break;
           if (out) return out;
           this.exec(s.update, scope);
         }
@@ -417,6 +437,7 @@ export class ShaderProgram {
       case "tern":
         return this.truth(e.c, scope) ? this.value(e.a, scope) : this.value(e.b, scope);
       case "bin":
+        if (e.op === "&&") return this.truth(e.a, scope) && this.truth(e.b, scope);
         return this.binary(e.op, this.value(e.a, scope), this.value(e.b, scope));
       case "call":
         return this.invoke(
