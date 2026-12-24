@@ -2292,6 +2292,9 @@ test("factor with { exact: true } factors over the rationals (issue #185)", () =
   assert.equal(factorExactText("(x-1/2)*(x-1/3)"), "(x - 1/2)*(x - 1/3)");
   assert.equal(factorExactText("(x-1/2)*(x-1/3)*(x-1/5)*(x+2/7)"), "(x - 1/2)*(x - 1/3)*(x - 1/5)*(x + 2/7)");
   assert.equal(factorExactText("x^2-0.25"), "(x - 1/2)*(x + 1/2)");
+  // decimals are fractions before they are added up, not after (0.1 + 0.2 is 0.30000000000000004)
+  assert.equal(factorExactText("0.1*x^2 + 0.2*x^2 - 0.3"), "3*((x - 1)*(x + 1))/10");
+  assert.equal(factorExactText("x - 1.5 - 7/6"), "x - 8/3");
   assert.equal(factorExactText("6/4"), "3/2");
   assert.equal(factorExactText("x-x"), "0");
 });

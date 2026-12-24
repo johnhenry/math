@@ -1366,7 +1366,7 @@ export class Symbolic {
    */
   static factor(expr: Expr | string, variable = "x", options?: SimplifyOptions): Expr {
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
-    if (options?.exact === true) return factorExact(simplifyCore(e, true), variable);
+    if (options?.exact === true) return factorExact(e, variable);
     const simplified = simplifyCore(e);
     const coeffs = polynomialCoeffs(simplified, variable, 6);
     if (!coeffs) return simplified;
@@ -5257,9 +5257,11 @@ function divideByRoot(coeffs: bigint[], root: Rational): bigint[] | null {
   return coeffs[0] + carry === 0n ? quotient : null;
 }
 
-/** See {@link Symbolic.factor} with `{ exact: true }`; `simplified` comes from the exact `simplifyCore`. */
-function factorExact(simplified: Expr, variable: string): Expr {
-  const coeffs = rationalPolynomialCoeffs(simplified, variable);
+/** See {@link Symbolic.factor} with `{ exact: true }`. */
+function factorExact(e: Expr, variable: string): Expr {
+  const simplified = simplifyCore(e, true);
+  // `simplifyCore` adds decimals as floats (`0.1 + 0.2`), so read the coefficients from the input where possible
+  const coeffs = rationalPolynomialCoeffs(e, variable) ?? rationalPolynomialCoeffs(simplified, variable);
   if (!coeffs) return simplified;
   const lead = coeffs[coeffs.length - 1];
   if (lead.isZero()) return num(0);
