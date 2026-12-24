@@ -45,13 +45,13 @@ export interface PercentileOptions {
  * The `n`-quantile of `list`, with `n` from 0 to 1 (values outside are clamped).
  *
  * The default rule uses rank `n * (length + 1)` and, between two ranks, their midpoint. `{ type: 7 }` interpolates
- * linearly as NumPy does; it gives `NaN` for an empty list.
+ * linearly as NumPy does; it gives `NaN` for an empty list. Both give `NaN` when `n` is `NaN`.
  */
 export function percentile(list: RVec, n: number, options: PercentileOptions = {}): number {
   const ordered = sort(list);
   if (options.type !== undefined) {
     if (options.type !== 7) throw new RangeError(`percentile: unsupported type ${options.type}; only 7 is available.`);
-    if (ordered.length === 0) return Number.NaN;
+    if (ordered.length === 0 || Number.isNaN(n)) return Number.NaN;
     const rank = Math.min(Math.max(n, 0), 1) * (ordered.length - 1);
     const low = Math.floor(rank);
     const a = ordered[low] as number;

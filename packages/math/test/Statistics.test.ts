@@ -87,6 +87,8 @@ test("#112 percentile with { type: 7 } matches numpy.quantile; the default rule 
   assert.equal(percentile(v(7), 0.3, { type: 7 }), 7);
   assert.ok(Number.isNaN(percentile(v(), 0.5, { type: 7 })));
   assert.throws(() => percentile(data, 0.5, { type: 6 as 7 }), RangeError);
+  assert.ok(Number.isNaN(percentile(v(1, 2), Number.NaN, { type: 7 })));
+  assert.ok(Number.isNaN(percentile(v(1, 2), Number.NaN)));
   // rank n * (length + 1), midpoint between ranks
   assert.equal(percentile(v(1, 2, 3, 4), 0.25), 1.5);
   assert.equal(percentile(v(1, 2, 3, 4), 0.25, {}), 1.5);
