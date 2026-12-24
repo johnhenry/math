@@ -6,12 +6,13 @@
  */
 import { FUNC_DERIVATIVE_RULES } from "./differentiation-rules.ts";
 import { enclosingDouble, Interval } from "./Interval.ts";
-import { MatrixMath } from "./MatrixMath.ts";
+import { MatrixMath, SingularMatrixError, solveZeroingFree } from "./MatrixMath.ts";
 import { Numerical } from "./Numerical.ts";
-import { Rational } from "./Rational.ts";
+import { fromDecimalString, Rational } from "./Rational.ts";
 import { compileShader, type ShaderOptions, type ShaderResult } from "./Shader.ts";
 import { SpecialFunctions } from "./SpecialFunctions.ts";
 import type { Structure } from "./Structure.ts";
+import type { Vector } from "./Vector.ts";
 
 export type FuncName =
   | "sin"
@@ -733,6 +734,8 @@ export class Symbolic {
    * support.
    *
    * @throws {DegenerateOdeError} if `a === 0` (not actually second-order).
+   * @throws {SingularMatrixError} if the initial conditions cannot fix the
+   *   constants, because `e^(r*x0)` underflows to 0 at `x0`.
    */
   static solveOde2ndOrderConstCoeff(a: number, b: number, c: number, x0: number, y0: number, yPrime0: number): Expr {
     if (a === 0) throw new DegenerateOdeError();
@@ -900,13 +903,14 @@ export class Symbolic {
    * via `Rational.compare`; `piecewise` selects the branch exactly (first
    * `cond` whose Rational is nonzero).
    *
-   * Numeric constants are not checked for exactness: each is read with
-   * {@link Rational.fromNumber}, a best approximation with a denominator of
-   * at most 1,000,000. Integers and short decimals come out exact (`0.1` is
-   * `1/10`, `1e-7` is `1/10000000`), but `pi`, `e` and a literal such as
-   * `1.234e-4` (read as `11/89141`) are approximated without an error. To
-   * detect that, test `Rational.fromNumber(v).toNumber() === v` for the
-   * constants of the expression before evaluating.
+   * A numeric constant is read as the fraction with a denominator of at most
+   * 1,000,000 that converts back to the same double ({@link Rational.fromNumber}:
+   * `0.1` is `1/10`, and a `1/7` that `simplify` folded to a float is `1/7`
+   * again), or, when there is none, as its shortest decimal (`1.234e-4` is
+   * `617/5000000`). `pi` and `e` throw. The parser turns them into plain
+   * constants, so any constant equal to `Math.PI` or `Math.E` throws; a value
+   * computed from them beforehand (`simplify("2*pi")` is `6.283185307179586`)
+   * cannot be told from a decimal and is read as one.
    */
   static evaluateExact(expr: Expr | string, env: Record<string, Rational> = {}): Rational {
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
@@ -1072,7 +1076,13 @@ export class Symbolic {
         `solveSystem: the system is singular (rank ${rank} < ${variables.length} variables) and has no unique solution.`,
       );
     }
-    const x = MatrixMath.solve(A, b);
+    let x: Vector<number>;
+    try {
+      x = MatrixMath.solve(A, b);
+    } catch (error) {
+      if (!(error instanceof SingularMatrixError)) throw error;
+      throw new SingularSystemError("solveSystem: the system is singular and has no unique solution.");
+    }
     const result: Record<string, number> = {};
     variables.forEach((name, i) => {
       result[name] = x[i] as number;
@@ -1098,6 +1108,11 @@ export class Symbolic {
    * taken unconditionally -- this is what keeps a merely-nearby (not
    * exact) initial guess from overshooting past a real root, the concrete
    * failure mode plain undamped Newton has no defense against.
+   *
+   * At a point where the Jacobian is singular (a system symmetric in its
+   * variables, at the all-1s default guess) the step sets the undetermined
+   * components to 0; the line search accepts it only if it reduces the
+   * residual, which usually leaves the singular point.
    *
    * NON-GOALS: still no trust-region step (backtracking damps the step
    * length but never changes its *direction* the way a trust region
@@ -1161,14 +1176,15 @@ export class Symbolic {
         }
       }
 
-      let delta: number[];
+      const rhs = fx.map((v) => -v);
+      let delta: Vector<number>;
+      let singular = false;
       try {
-        delta = MatrixMath.solve(
-          jacobian,
-          fx.map((v) => -v),
-        );
-      } catch {
-        throw new SystemDidNotConvergeError("solveSystemNumeric: the Jacobian became singular during iteration.");
+        delta = MatrixMath.solve(jacobian, rhs);
+      } catch (error) {
+        if (!(error instanceof SingularMatrixError)) throw error;
+        singular = true;
+        delta = solveZeroingFree(jacobian, rhs);
       }
 
       let stepScale = 1;
@@ -1188,7 +1204,7 @@ export class Symbolic {
       }
       if (!accepted) {
         throw new SystemDidNotConvergeError(
-          "solveSystemNumeric: no damped step improved the residual from the current iterate.",
+          `solveSystemNumeric: no damped step improved the residual from the current iterate${singular ? ", where the Jacobian is singular" : ""}.`,
         );
       }
     }
@@ -3574,10 +3590,18 @@ const CMP_FROM_COMPARE: Record<CmpOp, (c: number) => boolean> = {
   ne: (c) => c !== 0,
 };
 
+/** The exact value `evaluateExact` gives a constant; see its documentation for the rule. */
+function exactConstant(value: number): Rational {
+  if (value === Math.PI || value === Math.E)
+    throw new Error(`"${value === Math.PI ? "pi" : "e"}" is not exactly representable as a Rational`);
+  const r = Rational.fromNumber(value);
+  return r.toNumber() === value ? r : fromDecimalString(value);
+}
+
 function evalExprExact(e: Expr, env: Record<string, Rational>): Rational {
   switch (e.type) {
     case "const":
-      return Rational.fromNumber(e.value);
+      return exactConstant(e.value);
     case "var": {
       const value = env[e.name];
       if (!value) throw new Error(`No exact value bound for "${e.name}"`);

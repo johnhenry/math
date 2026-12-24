@@ -45,7 +45,11 @@ export interface ShaderOptions {
 export interface ShaderResult {
   /** The expression text, e.g. `sin(x) * 2.0`. Paste it where a float (or vec2) is wanted. */
   expression: string;
-  /** Helper function definitions the expression calls, in dependency order; empty when none are needed. */
+  /**
+   * Helper function definitions the expression calls, in dependency order; empty when none are needed. When you paste
+   * `expression`, paste these too, in either mode: a real expression needs `mx_powi` for an integer power of a compound
+   * base, such as `(x + 1)^3`. Several results in one shader may repeat a definition; keep one copy.
+   */
   helpers: string;
   /** Complete source: `helpers` followed by the wrapping function when `functionName` was given, else `helpers` and nothing more. */
   source: string;
@@ -583,9 +587,18 @@ function emit(n: Node, c: Ctx): string {
   }
 }
 
+/** The largest exponent `mx_powi` takes: its parameter is a 32-bit integer in both languages. */
+const MAX_POWI = 2147483647;
+
 function powReal(base: Node, exp: Node, c: Ctx): string {
   const b = emit(base, c);
   const k0 = constValue(exp);
+  if (k0 !== undefined && Number.isInteger(k0) && base.type !== "var" && constValue(base) === undefined) {
+    // A compound base is passed to mx_powi wherever the forms below would repeat its text, so it is emitted and evaluated once.
+    const n = Math.abs(k0);
+    const repeats = n <= 4 ? n >= 2 : n % 2 === 1;
+    if (repeats && n <= MAX_POWI) return `${helper(c, "powi")}(${b}, ${k0})`;
+  }
   if (k0 !== undefined && Number.isInteger(k0) && Math.abs(k0) <= 4) {
     const k = k0;
     if (k === 0) return "1.0";
@@ -704,6 +717,7 @@ function funcComplex(name: string, a: string, c: Ctx): string {
 
 /** Helper bodies per dialect. Dependencies listed in HELPER_DEPS; emitted in HELPER_ORDER. */
 const HELPER_ORDER = [
+  "powi",
   "cmul",
   "cdiv",
   "cexp",
@@ -756,8 +770,26 @@ function helperSource(name: string, d: ShaderDialect): string {
         "z: vec2",
         ret(v(d === "glsl" ? "log(length(z))" : "log(length(z))", d === "glsl" ? "atan(z.y, z.x)" : "atan2(z.y, z.x)")),
       );
+    case "powi":
+      // exponentiation by squaring, one step per bit of the exponent
+      if (d === "glsl")
+        return "float mx_powi(float x, int n) {\n  int k = n < 0 ? -n : n;\n  float r = 1.0;\n  float s = x;\n  for (int j = 0; j < 31; j++) {\n    if (k == 0) break;\n    if ((k & 1) == 1) r = r * s;\n    s = s * s;\n    k = k >> 1;\n  }\n  return n < 0 ? 1.0 / r : r;\n}";
+      return "fn mx_powi(x: f32, n: i32) -> f32 {\n  var k: i32 = abs(n);\n  var r: f32 = 1.0;\n  var s: f32 = x;\n  for (var j: i32 = 0; j < 31; j = j + 1) {\n    if (k == 0) { break; }\n    if ((k & 1) == 1) { r = r * s; }\n    s = s * s;\n    k = k >> 1u;\n  }\n  if (n < 0) { return 1.0 / r; }\n  return r;\n}";
     case "cpow":
-      return fn("cpow", "a: vec2, b: vec2", ret("mx_cexp(mx_cmul(b, mx_cln(a)))"));
+      // ln(0) is infinite, so a zero base is decided first, as ComplexNumber.power does: 0^0 = 1, 0^b = 0 for
+      // Re(b) > 0, otherwise NaN. The NaN is a runtime 0/0, because a constant one is an error in WGSL.
+      return fn(
+        "cpow",
+        "a: vec2, b: vec2",
+        [
+          "  if (a.x == 0.0 && a.y == 0.0) {",
+          `    if (b.x == 0.0 && b.y == 0.0) { return ${v("1.0", "0.0")}; }`,
+          `    if (b.x > 0.0) { return ${v("0.0", "0.0")}; }`,
+          `    return ${v("a.x / a.x", "a.x / a.x")};`,
+          "  }",
+          ret("mx_cexp(mx_cmul(b, mx_cln(a)))"),
+        ].join("\n"),
+      );
     case "cpowi": {
       // exponentiation by squaring, bounded loop (|n| <= 64)
       if (d === "glsl")

@@ -95,6 +95,7 @@ export {
   type LUResult,
   MatrixMath,
   type QRResult,
+  SingularMatrixError,
   type SVDResult,
 } from "./MatrixMath.ts";
 export {

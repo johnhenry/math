@@ -33,8 +33,31 @@ export function maximum(list: RVec): number {
   return sort(list, false)[0] as number;
 }
 
-export function percentile(list: RVec, n: number): number {
+export interface PercentileOptions {
+  /**
+   * `7`: linear interpolation at rank `n * (length - 1)`, the default of `numpy.quantile` and of R's `quantile`.
+   * Omit it for this function's original rule.
+   */
+  type?: 7;
+}
+
+/**
+ * The `n`-quantile of `list`, with `n` from 0 to 1 (values outside are clamped).
+ *
+ * The default rule uses rank `n * (length + 1)` and, between two ranks, their midpoint. `{ type: 7 }` interpolates
+ * linearly as NumPy does; it gives `NaN` for an empty list. Both give `NaN` when `n` is `NaN`.
+ */
+export function percentile(list: RVec, n: number, options: PercentileOptions = {}): number {
   const ordered = sort(list);
+  if (options.type !== undefined) {
+    if (options.type !== 7) throw new RangeError(`percentile: unsupported type ${options.type}; only 7 is available.`);
+    if (ordered.length === 0 || Number.isNaN(n)) return Number.NaN;
+    const rank = Math.min(Math.max(n, 0), 1) * (ordered.length - 1);
+    const low = Math.floor(rank);
+    const a = ordered[low] as number;
+    const b = ordered[Math.ceil(rank)] as number;
+    return a === b ? a : a + (b - a) * (rank - low);
+  }
   // Clamp to the valid 1-based rank range [1, length]: the raw n*(length+1)
   // formula lands on 0 (n=0) or length+1 (n=1), one step outside the array on
   // each end, so percentile 0/1 (min/max) would otherwise index out of bounds.

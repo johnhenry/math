@@ -30,6 +30,7 @@ const sample = Vector.fromArray([2, 4, 4, 4, 5, 5, 7, 9]);
 Statistics.mean(sample); // => 5
 Statistics.variance(sample); // sample variance (n-1 denominator)
 Statistics.populationVariance(sample); // => 4
+Statistics.percentile(sample, 0.9, { type: 7 }); // NumPy's default (linear) rule; omit the option for the original one
 ```
 
 ## Numeric linear algebra basics
@@ -83,7 +84,10 @@ const A = [
   [6, 3, 4],
   [1, 2, 5],
 ];
-MatrixMath.solve(A, [1, 2, 3]); // LU with partial pivoting
+MatrixMath.solve(A, [1, 2, 3]); // elimination with partial pivoting; SingularMatrixError when there is no unique solution
+MatrixMath.determinant([[2, 1], [5, 3]]).toFixed(9); // => "1.000000000"
+MatrixMath.transpose(A);
+MatrixMath.inverse(A); // SingularMatrixError when there is none
 
 const sym = [
   [2, 1],
@@ -381,11 +385,11 @@ import { Rational, Structure, Symbolic } from "@johnhenry/math";
 // Exact evaluation over Rational arithmetic instead of floats -- throws for
 // anything not exactly representable (func/call2 nodes, non-integer pow
 // exponents), so callers should fall back to Symbolic.evaluate on catch.
-// Numeric constants are read with Rational.fromNumber and are not checked:
-// short decimals are exact (0.1 is 1/10), but pi, e and long decimals are
-// approximated without an error.
+// A numeric constant is a small fraction when one converts back to the same
+// double (0.1 is 1/10), otherwise its shortest decimal; pi and e throw.
 Symbolic.evaluateExact("1/3").toString(); // => "1/3"
 Symbolic.evaluateExact("x+1/2", { x: new Rational(1n, 2n) }).toString(); // => "1"
+Symbolic.evaluateExact("1.234e-4").toString(); // => "617/5000000"
 
 // Folds an Expr through an arbitrary Structure's own algebra instead of
 // native JS math, e.g. plotting over Z/7Z instead of the reals:
@@ -420,7 +424,9 @@ but not always tight: a variable that appears more than once is treated as indep
 
 `Symbolic.toGLSL` / `Symbolic.toWGSL` turn an expression into shader source. Real mode is `float` / `f32`;
 `{ complex: true }` works over `vec2` (re, im) and returns the helper functions it needs (emitted once,
-deterministically), which is what domain colouring wants.
+deterministically), which is what domain colouring wants. Real mode needs one helper, `mx_powi`, for an integer
+power of anything but a single variable or number, so paste `helpers` along with `expression` in either mode. If
+you combine several results in one shader, keep one copy of each helper definition.
 
 ```ts
 import { Symbolic } from "@johnhenry/math";
@@ -432,6 +438,11 @@ const c = Symbolic.toGLSL("z^2 + 1/z", { complex: true, functionName: "f" });
 c.expression; // => "(mx_cpowi(z, 2) + mx_cdiv(vec2(1.0, 0.0), z))"
 c.variables; // => ["z"]
 c.source.includes("vec2 f(vec2 z)"); // => true
+
+Symbolic.toGLSL("x^3").expression; // => "(x * x * x)"
+const p = Symbolic.toGLSL("(x + 1)^3");
+p.expression; // => "mx_powi((x + 1.0), 3)"
+p.helpers.startsWith("float mx_powi(float x, int n)"); // => true
 ```
 
 Unsupported nodes (`sum`, `product`, `erf`, `gcd`, `lcm`, and anything with no complex form in complex mode)

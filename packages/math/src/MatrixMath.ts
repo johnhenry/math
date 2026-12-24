@@ -6,9 +6,8 @@ import type { Matrix } from "./VectorUtils.ts";
 /**
  * MatrixMath — numerical linear algebra: decompositions (LU, QR, Cholesky,
  * eigen, SVD), direct solvers, rank/RREF/null space, least squares, the
- * pseudo-inverse, and matrix norms. Complements the elementary matrix ops in
- * {@link RealMath} (determinant, inverse, multiply) with the higher-level
- * factorisations they lacked.
+ * pseudo-inverse, matrix norms, and the elementary `determinant`, `transpose`
+ * and `inverse`.
  *
  * Matrices are the library's `Matrix<number>` (a {@link Vector} of row Vectors);
  * plain `number[][]` is also accepted as input.
@@ -34,6 +33,105 @@ const matmul = (a: number[][], b: number[][]): number[][] => {
   for (let i = 0; i < m; i++) for (let p = 0; p < k; p++) for (let j = 0; j < n; j++) out[i][j] += a[i][p] * b[p][j];
   return out;
 };
+
+/**
+ * Rounding level for the singularity test of {@link MatrixMath.solve}, `determinant` and `inverse`: a pivot no larger
+ * than `n * EPSILON` times the sizes of the terms it was computed from is indistinguishable from zero.
+ */
+const ROUNDING = Number.EPSILON;
+
+/** Thrown by {@link MatrixMath.solve} and {@link MatrixMath.inverse} for a matrix that is singular to working precision. */
+export class SingularMatrixError extends Error {
+  constructor(message = "Matrix is singular to working precision.") {
+    super(message);
+    this.name = "SingularMatrixError";
+  }
+}
+
+/**
+ * Partial-pivoting elimination with a scale-relative singularity test. Returns `undefined` for a matrix that is
+ * singular to working precision, otherwise `U`, the reduced right-hand sides (`B` has one per column) and the
+ * sign of the row permutation.
+ *
+ * `size[i][j]` accumulates the magnitudes that went into entry `(i, j)`, so the test compares a pivot with its own
+ * possible rounding error. Multiplying a row or a column by a constant therefore never changes the verdict, which
+ * a fixed threshold (or one relative to the largest entry) would.
+ */
+function eliminate(A: number[][], B: number[][]): { U: number[][]; Y: number[][]; sign: number } | undefined {
+  const n = A.length;
+  const U = A.map((r) => [...r]);
+  const Y = B.map((r) => [...r]);
+  const size = A.map((r) => r.map(Math.abs));
+  const negligible = (i: number, k: number) =>
+    U[i][k] === 0 || (Number.isFinite(size[i][k]) && Math.abs(U[i][k]) <= n * ROUNDING * size[i][k]);
+  let sign = 1;
+  for (let k = 0; k < n; k++) {
+    let pivot = -1;
+    for (let i = k; i < n; i++) {
+      if (!negligible(i, k) && (pivot === -1 || Math.abs(U[i][k]) > Math.abs(U[pivot][k]))) pivot = i;
+    }
+    if (pivot === -1) return undefined;
+    if (pivot !== k) {
+      for (const m of [U, Y, size]) [m[k], m[pivot]] = [m[pivot], m[k]];
+      sign = -sign;
+    }
+    for (let i = k + 1; i < n; i++) {
+      const f = U[i][k] / U[k][k];
+      for (let j = k; j < n; j++) {
+        U[i][j] -= f * U[k][j];
+        size[i][j] += Math.abs(f) * size[k][j];
+      }
+      for (let j = 0; j < Y[i].length; j++) Y[i][j] -= f * Y[k][j];
+    }
+  }
+  return { U, Y, sign };
+}
+
+/** Solve `A·X = B` for square `A`, or throw {@link SingularMatrixError}. */
+function solveColumns(A: number[][], B: number[][]): number[][] {
+  const e = eliminate(A, B);
+  if (!e) throw new SingularMatrixError();
+  const { U, Y } = e;
+  const n = U.length;
+  for (let i = n - 1; i >= 0; i--) {
+    for (let c = 0; c < Y[i].length; c++) {
+      let s = Y[i][c];
+      for (let j = i + 1; j < n; j++) s -= U[i][j] * Y[j][c];
+      Y[i][c] = s / U[i][i];
+    }
+  }
+  return Y;
+}
+
+/** Solves `A·x = b`, setting a component whose pivot is below `1e-12` to 0. Internal: not exported from the package. */
+export function solveZeroingFree(a: number[][], rhs: number[]): Vector<number> {
+  const n = a.length;
+  const { L, U, P } = MatrixMath.lu(a);
+  const Lr = raw(L);
+  const Ur = raw(U);
+  const Pr = raw(P);
+  // Pb
+  const pb = Pr.map((row) => row.reduce((s, v, j) => s + v * rhs[j], 0));
+  // forward solve L y = Pb
+  const y = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    let s = pb[i];
+    for (let j = 0; j < i; j++) s -= Lr[i][j] * y[j];
+    y[i] = s; // L has unit diagonal
+  }
+  // back solve U x = y
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = y[i];
+    for (let j = i + 1; j < n; j++) s -= Ur[i][j] * x[j];
+    x[i] = Math.abs(Ur[i][i]) < EPS ? 0 : s / Ur[i][i];
+  }
+  return vec(x);
+}
+
+function requireSquare(a: number[][], what: string): void {
+  if (a.some((row) => row.length !== a.length)) throw new Error(`${what} requires a square matrix.`);
+}
 
 export interface LUResult {
   L: Mat;
@@ -85,32 +183,57 @@ export class MatrixMath {
     return { L: wrap(L), U: wrap(U), P: wrap(P), sign };
   }
 
-  /** Solve the linear system `A·x = b` via LU decomposition. */
+  /**
+   * Solve the square linear system `A·x = b` by elimination with partial pivoting.
+   *
+   * Throws when a pivot is zero or no larger than its own possible rounding error (a scale-relative test: a
+   * matrix of `1e-20`s is judged like a matrix of `1`s). There is no signal for a matrix that is merely
+   * ill-conditioned; see {@link MatrixMath.conditionNumber}. For a least-squares answer to a singular system use
+   * {@link MatrixMath.pseudoInverse} or {@link MatrixMath.leastSquares}.
+   *
+   * @throws {SingularMatrixError} if `A` is singular to working precision, whether or not the system is consistent.
+   */
   static solve(A: MatrixInput, b: number[] | Vector<number>): Vector<number> {
     const a = raw(A);
-    const n = a.length;
     const rhs = [...(b as Iterable<number>)];
-    const { L, U, P } = MatrixMath.lu(a);
-    const Lr = raw(L);
-    const Ur = raw(U);
-    const Pr = raw(P);
-    // Pb
-    const pb = Pr.map((row) => row.reduce((s, v, j) => s + v * rhs[j], 0));
-    // forward solve L y = Pb
-    const y = new Array(n).fill(0);
-    for (let i = 0; i < n; i++) {
-      let s = pb[i];
-      for (let j = 0; j < i; j++) s -= Lr[i][j] * y[j];
-      y[i] = s; // L has unit diagonal
-    }
-    // back solve U x = y
-    const x = new Array(n).fill(0);
-    for (let i = n - 1; i >= 0; i--) {
-      let s = y[i];
-      for (let j = i + 1; j < n; j++) s -= Ur[i][j] * x[j];
-      x[i] = Math.abs(Ur[i][i]) < EPS ? 0 : s / Ur[i][i];
-    }
-    return vec(x);
+    return vec(
+      solveColumns(
+        a,
+        a.map((_, i) => [rhs[i]]),
+      ).map((row) => row[0]),
+    );
+  }
+
+  /**
+   * Determinant of a square matrix (`numpy.linalg.det`). A matrix that is singular to working precision, by the
+   * test {@link MatrixMath.solve} uses, gives exactly `0` instead of a rounding residue.
+   */
+  static determinant(A: MatrixInput): number {
+    const a = raw(A);
+    requireSquare(a, "determinant");
+    const e = eliminate(
+      a,
+      a.map(() => []),
+    );
+    return e ? e.U.reduce((product, row, i) => product * row[i], e.sign) : 0;
+  }
+
+  /** The transpose `Aᵀ`. */
+  static transpose(A: MatrixInput): Mat {
+    const a = raw(A);
+    return wrap(a.length ? transposeRaw(a) : []);
+  }
+
+  /**
+   * Inverse of a square matrix (`numpy.linalg.inv`). To solve a system prefer {@link MatrixMath.solve}, which is
+   * cheaper and more accurate.
+   *
+   * @throws {SingularMatrixError} if `A` is singular to working precision.
+   */
+  static inverse(A: MatrixInput): Mat {
+    const a = raw(A);
+    requireSquare(a, "inverse");
+    return wrap(solveColumns(a, identity(a.length)));
   }
 
   /** Reduced row echelon form (Gauss-Jordan elimination). */
@@ -296,14 +419,17 @@ export class MatrixMath {
     return { U: wrap(U), S: vec(sv), V: wrap(V) };
   }
 
-  /** Least-squares solution of an overdetermined system `A·x ≈ b` (normal equations). */
+  /**
+   * Least-squares solution of an overdetermined system `A·x ≈ b` (normal equations). With linearly dependent
+   * columns there are many solutions; this returns one with the free components set to 0 instead of throwing.
+   */
   static leastSquares(A: MatrixInput, b: number[] | Vector<number>): Vector<number> {
     const a = raw(A);
     const at = transposeRaw(a);
     const ata = matmul(at, a);
     const rhs = [...(b as Iterable<number>)];
     const atb = at.map((row) => row.reduce((s, v, j) => s + v * rhs[j], 0));
-    return MatrixMath.solve(wrap(ata), atb);
+    return solveZeroingFree(ata, atb);
   }
 
   /** The Moore-Penrose pseudo-inverse `A⁺` (via SVD). */

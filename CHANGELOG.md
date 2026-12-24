@@ -7,8 +7,21 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ## [Unreleased]
 
+### Breaking
+
+- `@johnhenry/math`: `MatrixMath.solve` throws the new `SingularMatrixError` for a singular matrix instead of returning a
+  vector with 0 in the undetermined components (#112). For the old kind of answer use `MatrixMath.pseudoInverse(A)` times
+  `b`, or `MatrixMath.leastSquares(A, b)`, which still sets free components to 0. The test is relative to the scale of the
+  matrix, so a regular matrix of very small numbers is now solved instead of answered with zeros.
+  `Symbolic.solveOde2ndOrderConstCoeff` therefore throws `SingularMatrixError` when `e^(r*x0)` underflows to 0.
+- `@johnhenry/math`: `Symbolic.evaluateExact` throws for `pi` and `e`, and reads a constant that no small fraction converts
+  back to as its shortest decimal (`1.234e-4` is `617/5000000`, was `11/89141`) (#107). For the old approximation, bind the
+  constant yourself: `evaluateExact("2*p", { p: Rational.fromNumber(Math.PI) })`. `Rational.fromNumber` is unchanged.
+
 ### Added
 
+- `@johnhenry/math`: `MatrixMath.determinant`, `transpose` and `inverse`, `SingularMatrixError`, and
+  `Statistics.percentile(list, n, { type: 7 })` for NumPy's default quantile rule (#112).
 - `@johnhenry/math`: `Symbolic.simplify(expr, { exact: true })` keeps fractions of integers as fractions (#110);
   `Symbolic.parse(src, { calls: "strict" })` throws `UnknownFunctionError` for a call of an unknown name (#111). Defaults unchanged.
 - `@johnhenry/math-sample`: `gradient` / `normal` options for exact mesh normals and `adaptive: true` for `sampleSpaceCurve` (#113);
@@ -16,6 +29,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ### Fixed
 
+- `@johnhenry/math`: the shader helper `mx_cpow` handles a zero base as `ComplexNumber.power` does: `0^0` is 1, `0^b` is 0
+  for `Re(b) > 0`, and NaN otherwise. It used to give NaN in all three cases (#117).
 - `@johnhenry/math`: `Rational.fromNumber` with the default limit (and so `Symbolic.evaluateExact`) no longer turns a tiny
   non-zero value such as `1e-7` into 0 (#107). `solveOdeClosedForm("2*y", ...)` and other `dy/dx = a*y + b` inputs, and
   `integrate` of `c/(b*x + c0)`, no longer produce `NaN` (#125). `simplify` documents that constants are folded as floats (#110).
@@ -29,12 +44,16 @@ All of the above: #178.
 
 ### Changed
 
+- `@johnhenry/math`: real-mode `Symbolic.toGLSL` / `toWGSL` emit an integer power of a compound base as a call of a helper,
+  `mx_powi`, instead of repeating the base text (#118). `(x + 1)^3` is now `mx_powi((x + 1.0), 3)`, so code that pastes
+  `expression` must also paste `helpers`, which used to be always empty in real mode. Powers of a variable or a number are
+  emitted as before.
 - `@johnhenry/iteration` tests: the 200k-item `flatMap` test no longer has a 10 s wall-clock limit, which failed on a loaded
   machine with nothing wrong and made `turbo` cancel the other packages' tests (reported as a cancelled
   `SympyOracle.test.ts`). It now counts `shift()` calls on large buffers, with a CPU-time backstop, like `drain.test.ts` (#180).
 - `@johnhenry/math-sample` docs: the `Float32Array` / `Float64Array` convention is written down in the README and on each
   return type (#121).
-- `@johnhenry/math` docs: `Symbolic.evaluateExact` and `Rational.fromNumber` say that constants such as `pi`, `e` and
+- `@johnhenry/math` docs: `Rational.fromNumber` says that values such as `Math.PI` and
   `1.234e-4` are approximated without an error (#107); the README says that `simplify` folds constants as floats (#110).
 
 ## Released up to 2026-12-20

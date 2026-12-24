@@ -317,6 +317,10 @@ export class Numerical {
       return J;
     }
 
+    // A parameter the model does not respond to at this point has a zero row and column in JᵀJ, which no multiple of
+    // its own diagonal can make non-singular. Any positive damping there gives that parameter a zero step.
+    const damping = (JtJ: number[][], a: number): number => (JtJ[a] as number[])[a] || 1;
+
     let r = residuals(params);
     let currentSumSq = sumSq(r);
     let iterations = 0;
@@ -341,7 +345,7 @@ export class Numerical {
       const prevSumSq = currentSumSq;
       let accepted = false;
       for (let tries = 0; tries < 30 && !accepted; tries++) {
-        const A = JtJ.map((row, a) => row.map((v, b) => v + (a === b ? lambda * (JtJ[a] as number[])[a] : 0)));
+        const A = JtJ.map((row, a) => row.map((v, b) => v + (a === b ? lambda * damping(JtJ, a) : 0)));
         let delta: number[];
         try {
           delta = [
