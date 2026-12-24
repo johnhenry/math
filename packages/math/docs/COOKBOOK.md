@@ -253,6 +253,12 @@ Symbolic.toString(Symbolic.fromLatex("3\\left(x+1\\right)", { implicitMultiplica
 // which is otherwise a product:
 Symbolic.toString(Symbolic.parse("f(2)", { implicitMultiplication: true })); // => "f*2"
 // Symbolic.parse("f(2)", { implicitMultiplication: true, calls: "strict" }) throws: Unknown function f at 0
+// `functions` supplies functions of your own. A call becomes the body, with the arguments put in:
+const f = { params: ["t"], body: Symbolic.parse("t^2 + x") };
+Symbolic.toString(Symbolic.parse("3*f(y+1)", { functions: { f } })); // => "3*((y + 1)^2 + x)"
+// a function that uses another one gets it when its own body is parsed:
+const g = { params: ["a", "b"], body: Symbolic.parse("f(a) - f(b)", { functions: { f } }) };
+Symbolic.toString(Symbolic.parse("g(3, 2)", { functions: { f, g } })); // => "3^2 + x - (2^2 + x)"
 // \frac12, \sqrt2 and \sin^{2}(x) need no option:
 Symbolic.toString(Symbolic.fromLatex("\\frac12")); // => "1/2"
 Symbolic.toString(Symbolic.fromLatex("\\sin^{2}(x)")); // => "sin(x)^2"

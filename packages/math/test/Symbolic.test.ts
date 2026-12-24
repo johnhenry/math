@@ -8,11 +8,13 @@ import {
   DegenerateOdeError,
   type Expr,
   FUNCTION_NAMES,
+  type HostFunction,
   InfiniteSolutionsError,
   IntegrationSingularityError,
   NoClosedFormError,
   NonLinearSystemError,
   NotSeparableError,
+  type ParseOptions,
   SeriesDivergesError,
   SingularSystemError,
   Symbolic,
@@ -2344,4 +2346,131 @@ test("factor and expand with { exact: true } preserve the value and find every r
     ),
     { numRuns: 200, seed: 185 },
   );
+});
+
+const define = (params: string[], body: string, functions?: ParseOptions["functions"]): HostFunction => ({
+  params,
+  body: Symbolic.parse(body, { functions }),
+});
+
+test("parse with { functions } replaces a call by the body (issue #186)", () => {
+  const f = define(["t"], "t^2 + x");
+  const swap = define(["a", "b"], "a - 2*b");
+  const functions = { f, swap, foo: define(["u"], "sin(u)"), zero: define([], "x + 1") };
+  const read = (source: string, options: ParseOptions = {}) =>
+    Symbolic.toString(Symbolic.parse(source, { functions, ...options }));
+  assert.equal(read("f(2)"), "2^2 + x");
+  assert.equal(read("3*f(y+1)^2"), "3*((y + 1)^2 + x)^2");
+  assert.equal(read("f(f(1))"), "(1^2 + x)^2 + x");
+  assert.equal(read("swap(b, a)"), "b - 2*a", "all parameters are replaced at once");
+  assert.equal(read("f(t)"), "t^2 + x");
+  assert.equal(read("zero()*2"), "(x + 1)*2");
+  assert.equal(read("f + 1"), "f + 1", "without parentheses it is a variable");
+  assert.equal(read("sin(f(0))"), "sin(0^2 + x)");
+  assert.equal(read("piecewise(x < 1, f(1), f(2))"), "piecewise(x<1, 1^2 + x, 2^2 + x)");
+  // with implicit multiplication, alone and with strict calls
+  for (const calls of [undefined, "strict"] as const) {
+    assert.equal(read("2f(3)", { implicitMultiplication: true, calls }), "2*(3^2 + x)");
+    assert.equal(read("f(3)(x+1)", { implicitMultiplication: true, calls }), "(3^2 + x)*(x + 1)");
+    assert.equal(read("x foo(2)", { implicitMultiplication: true, calls }), "x*sin(2)");
+  }
+  assert.equal(read("xf(2)", { implicitMultiplication: true }), "x*(2^2 + x)");
+  assert.throws(() => read("xf(2)", { implicitMultiplication: true, calls: "strict" }), UnknownFunctionError);
+  assert.throws(() => read("h(2)", { calls: "strict" }), UnknownFunctionError);
+  assert.throws(() => read("foo + 1", { implicitMultiplication: true }), /Function foo needs parentheses/);
+  // the definition is not changed
+  assert.equal(Symbolic.toString(f.body), "t^2 + x");
+  assert.equal(Symbolic.toString(Symbolic.parse("f(2)", { implicitMultiplication: true, functions: {} })), "f*2");
+});
+
+test("parse with { functions }: a function that uses another keeps that definition", () => {
+  const f = define(["t"], "t^2");
+  const g = define(["t"], "f(t) + 1", { f });
+  const later = define(["t"], "t^3");
+  assert.equal(Symbolic.toString(Symbolic.parse("g(x)", { functions: { f: later, g } })), "x^2 + 1");
+  // there is no recursion: in its own body the name is not a function yet
+  assert.throws(() => define(["n"], "n*r(n-1)"), /Unexpected token/);
+});
+
+test("parse with { functions } refuses a wrong argument count and bad definitions", () => {
+  const body = Symbolic.parse("t");
+  const functions = { f: { params: ["t"], body }, h: { params: ["a", "b"], body }, z: { params: [], body } };
+  for (const [source, message] of [
+    ["f()", "f() expects 1 argument (t), got 0"],
+    ["f(1, 2)", "f() expects 1 argument (t), got 2"],
+    ["h(1)", "h() expects 2 arguments (a, b), got 1"],
+    ["z(1)", "z() expects 0 arguments, got 1"],
+  ]) {
+    assert.throws(() => Symbolic.parse(source, { functions }), { message });
+  }
+  assert.throws(() => Symbolic.parse("f(1", { functions }), /Expected '\)'/);
+  // names are checked even if nothing calls them
+  for (const name of [...FUNCTION_NAMES, "pi", "e"]) {
+    assert.throws(() => Symbolic.parse("1", { functions: { [name]: { params: ["t"], body } } }), /is built in/, name);
+  }
+  for (const name of ["", "2f", "f g", "f(", "é"]) {
+    assert.throws(() => Symbolic.parse("1", { functions: { [name]: { params: [], body } } }), /not a valid function/);
+  }
+  for (const params of [["t", "t"], ["e"], ["pi"], ["1"], [""]]) {
+    assert.throws(() => Symbolic.parse("1", { functions: { f: { params, body } } }), /functions: /, `${params}`);
+  }
+  const untyped = { f: { params: ["t"], body: "t^2" } } as unknown as Record<string, HostFunction>;
+  assert.throws(() => Symbolic.parse("f(1)", { functions: untyped }), /needs \{ params: string\[\], body: Expr \}/);
+  // names of Object.prototype are ordinary names
+  assert.throws(() => Symbolic.parse("toString(1)", { functions }), /Unexpected token/);
+  const own = { toString: { params: ["t"], body } };
+  assert.equal(Symbolic.toString(Symbolic.parse("toString(1)", { functions: own })), "1");
+});
+
+test("parse with { functions } does not let a sum index capture a variable", () => {
+  // an index in the body, and an argument with a variable of the same name
+  const total = define(["t"], "sum(i, 1, 3, i*t)");
+  const read = (source: string, functions: ParseOptions["functions"]) => Symbolic.parse(source, { functions });
+  const renamed = read("total(i)", { total });
+  assert.equal(Symbolic.toString(renamed), "sum(i_1, 1, 3, i_1*i)");
+  assert.equal(Symbolic.evaluate(renamed, { i: 10 }), 60);
+  assert.equal(Symbolic.toString(read("total(i_1 + i)", { total })), "sum(i_2, 1, 3, i_2*(i_1 + i))");
+  assert.equal(Symbolic.toString(read("total(x)", { total })), "sum(i, 1, 3, i*x)");
+  // nested sums whose indices both clash, and total inside the sum over i
+  const nested = define(["t"], "sum(i, 1, 2, product(j, 1, 2, i + j + t))");
+  assert.equal(
+    Symbolic.evaluate(read("nested(i*j)", { nested }), { i: 3, j: 5 }),
+    Symbolic.evaluate("sum(a, 1, 2, product(b, 1, 2, a + b + 15))"),
+  );
+  assert.equal(Symbolic.evaluate(read("sum(i, 1, 2, total(i))", { total })), 18);
+  // a parameter hidden by an index in the body
+  const hidden = define(["i"], "i + sum(i, 1, i, i)");
+  assert.equal(Symbolic.evaluate(read("hidden(3)", { hidden })), 9);
+  // a free variable of the body under an index of the caller's
+  const f = define(["t"], "t + x");
+  assert.throws(() => read("sum(x, 1, 3, f(1))", { f }), /f\(\) uses the variable x, which is the index/);
+  assert.throws(() => read("product(x, 1, 3, sum(k, 1, 2, f(k)))", { f }), /rename the index/);
+  assert.equal(Symbolic.evaluate(read("sum(k, f(0), 3, f(k)) + f(1)", { f }), { x: 1 }), 11);
+  assert.equal(Symbolic.evaluate(read("sum(t, 1, 3, f(t))", { f }), { x: 0 }), 6);
+});
+
+test("parse with { functions }: deeply nested calls parse in linear time", () => {
+  const twice = define(["t"], "t + t");
+  const depth = 60; // 2^60 leaves if every use were walked
+  const e = Symbolic.parse(`${"twice(".repeat(depth)}x${")".repeat(depth)}`, { functions: { twice } });
+  assert.equal(e.type, "add");
+});
+
+test("fromLatex with { functions }", () => {
+  const functions = { f: define(["t"], "t^2 + x"), foo: define(["a", "b"], "a/b") };
+  const read = (source: string, options: ParseOptions = {}) =>
+    Symbolic.toString(Symbolic.fromLatex(source, { functions, ...options }));
+  assert.equal(read("f\\left(2\\right)"), "2^2 + x");
+  assert.equal(read("\\operatorname{foo}\\left(1, \\frac{x}{2}\\right)"), "1/(x/2)");
+  assert.equal(read("\\frac{f(1)}{2}"), "(1^2 + x)/2");
+  assert.equal(read("2\\operatorname{foo}(x,3)", IM), "2*(x/3)");
+  assert.equal(read("a\\operatorname{foo}(x,3)", IM), "a*(x/3)");
+  assert.equal(read("\\sin f(2)", IM), "sin(2^2 + x)");
+  // only parentheses make a call
+  assert.equal(read("f\\frac12", IM), "f*(1/2)");
+  assert.equal(read("f{x}", IM), "f*x");
+  assert.equal(read("sin\\frac{x}{2}", IM), "sin(x/2)");
+  assert.throws(() => read("f\\frac12"), /Function f needs parentheses/);
+  assert.throws(() => read("\\operatorname{foo}^{2}(x,3)"), /Function foo needs parentheses/);
+  assert.throws(() => read("\\operatorname{bar}(x)"), /Unsupported LaTeX construct/);
 });
