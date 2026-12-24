@@ -255,7 +255,7 @@ function evalJet(e: Expr, variable: string, x0: number, params: Record<string, n
  * millisecond. Supported: `+ - * /`, powers (integer or real exponent, or a variable exponent), and `exp ln sqrt cbrt sin
  * cos tan sinh cosh tanh atan asin acos`. Any other node falls back to repeated symbolic differentiation with
  * simplification after every derivative, which grows quickly: keep `order` at or below 8 there. A coefficient that is
- * not finite at `x0` (a pole, `ln(0)`) is `NaN` or `Infinity`, and the partial sums built on it are gaps.
+ * not finite at `x0` (a pole, `ln(0)`) is `NaN` or `Infinity`, and the partial sums built on it are gaps. Double precision (`Float64Array`).
  */
 export function taylorCoefficients(
   expr: Expr | string,

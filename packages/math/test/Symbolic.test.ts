@@ -5,6 +5,7 @@ import { Rational } from "../src/Rational.ts";
 import { Structure } from "../src/Structure.ts";
 import {
   DegenerateOdeError,
+  FUNCTION_NAMES,
   InfiniteSolutionsError,
   IntegrationSingularityError,
   NoClosedFormError,
@@ -15,6 +16,7 @@ import {
   Symbolic,
   SystemDidNotConvergeError,
   UndeclaredVariableError,
+  UnknownFunctionError,
 } from "../src/Symbolic.ts";
 
 const evalAt = (expr: string, x: number) => Symbolic.evaluate(expr, { x });
@@ -1960,4 +1962,150 @@ test("simplify, expand and factor fold rational constants as floats, as document
   assert.equal(Symbolic.toString(Symbolic.simplify("x/3 + 1/7")), "x/3 + 0.14285714285714285");
   assert.equal(Symbolic.toString(Symbolic.expand("(x+1/2)^2")), "x^2 + x + 0.25");
   assert.equal(Symbolic.toString(Symbolic.factor("x^2-1/4", "x")), "(x - 0.5)*(x + 0.5)");
+});
+
+const exactText = (e: string) => Symbolic.toString(Symbolic.simplify(e, { exact: true }));
+
+test("simplify with { exact: true } keeps rational constants as fractions (issue #110)", () => {
+  for (const [input, expected] of [
+    ["x/3 + 1/7", "x/3 + 1/7"],
+    ["(1/2)+(1/3)", "5/6"],
+    ["6/3", "2"],
+    ["-(1/3)", "-1/3"],
+    ["x - 1/3", "x - 1/3"],
+    ["x*(2/3)", "2*x/3"],
+    ["2*x/3 + x/3", "x"],
+    ["x/(1/3)", "3*x"],
+    ["y*x*1/2 + x*y/3", "5*(x*y)/6"],
+    ["(x+1/2)^2 - x^2 - x", "1/4"],
+    ["(x^2-1/4)/(x-1/2)", "x + 1/2"],
+    ["2^-3", "1/8"],
+    ["(-1)^2001", "-1"],
+    ["x^(1/3)*x^(1/2)", "x^(5/6)"],
+    ["sin(1/3 + 1/3)", "sin(2/3)"],
+    ["min(1/3, 1/2)", "1/3"],
+    ["gcd(4, 6)", "2"],
+    ["piecewise(1/3 < x, 1/2 + 1/3, 2/4)", "piecewise(1/3<x, 5/6, 1/2)"],
+  ]) {
+    assert.equal(exactText(input), expected, input);
+  }
+});
+
+test("simplify with { exact: true } leaves alone what has no exact result", () => {
+  assert.equal(exactText("4^(1/2)"), "4^(1/2)");
+  assert.equal(exactText("hypot(3, 4)"), "hypot(3, 4)");
+  assert.equal(exactText("1/0"), "1/0");
+  assert.equal(exactText("0^(-1)"), "0^-1");
+  // 2^53 - 1 is the largest safe integer: the product has no exact number constant
+  assert.equal(exactText("9007199254740991*3"), "9007199254740991*3");
+  assert.equal(exactText("1/9007199254740991 + 1/3"), "1/9007199254740991 + 1/3");
+  assert.equal(exactText("x + 2^60"), "x + 2^60");
+  // decimals, pi and e are floats, and a float literal is not taken for the fraction it is close to
+  assert.equal(exactText("0.5/3"), "0.16666666666666666");
+  assert.equal(exactText("pi/2"), "1.5707963267948966");
+  assert.equal(exactText("(x + 0.3333333333333333)^2 - x^2 - 2*0.3333333333333333*x").includes("1/9"), false);
+  // two fractions whose doubles are equal are still ordered
+  assert.equal(exactText("9007199254740990/9007199254740991 < 9007199254740989/9007199254740990"), "0");
+});
+
+test("simplify with { exact: true } agrees with evaluateExact on random rational expressions", () => {
+  let state = 12345;
+  const pick = (n: number) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor((state / 2147483648) * n);
+  };
+  const gen = (depth: number): string => {
+    if (depth === 0) return ["x", "y", `${pick(9)}`, `(${pick(9)}/${1 + pick(8)})`][pick(4)];
+    const [a, b] = [gen(depth - 1), gen(depth - 1)];
+    return [`(${a}+${b})`, `(${a}-${b})`, `(${a}*${b})`, `(${a}/${b})`, `(${a})^${pick(4)}`, `(-${a})`][pick(6)];
+  };
+  const env = { x: new Rational(7, 11), y: new Rational(-13, 17) };
+  let compared = 0;
+  for (let i = 0; i < 1500; i++) {
+    const source = gen(1 + pick(4));
+    let expected: Rational;
+    try {
+      expected = Symbolic.evaluateExact(source, env);
+    } catch {
+      continue; // division by zero
+    }
+    const simplified = Symbolic.simplify(source, { exact: true });
+    const got = Symbolic.evaluateExact(simplified, env);
+    assert.equal(got.toString(), expected.toString(), `${source} -> ${Symbolic.toString(simplified)}`);
+    compared++;
+  }
+  assert.ok(compared > 1000, `only ${compared} compared`);
+});
+
+test("simplify without exact, or with it off, folds to floats as before", () => {
+  for (const input of ["x/3 + 1/7", "x*(2/3)", "x^(1/3)*x^(1/2)", "4^(1/2)", "hypot(3, 4)", "(x+1/2)^2 - x^2 - x"]) {
+    const plain = Symbolic.toString(Symbolic.simplify(input));
+    assert.equal(Symbolic.toString(Symbolic.simplify(input, {})), plain);
+    assert.equal(Symbolic.toString(Symbolic.simplify(input, { exact: false })), plain);
+  }
+  assert.equal(Symbolic.toString(Symbolic.simplify("x*(2/3)")), "0.6666666666666666*x");
+  assert.equal(Symbolic.toString(Symbolic.simplify("x^(1/3)*x^(1/2)")), "x^0.8333333333333333");
+  // simplify is passed to map() as is; the index is not taken for options
+  assert.deepEqual(["1/4", "1/4"].map(Symbolic.simplify), [
+    { type: "const", value: 0.25 },
+    { type: "const", value: 0.25 },
+  ]);
+});
+
+test("parse with { calls: 'strict' } rejects a call of an unknown name (issue #111)", () => {
+  const unknown = (source: string, implicitMultiplication: boolean): [string, number] => {
+    try {
+      Symbolic.parse(source, { calls: "strict", implicitMultiplication });
+    } catch (err) {
+      assert.ok(err instanceof UnknownFunctionError, `${source}: ${err}`);
+      assert.equal(err.name, "UnknownFunctionError");
+      return [err.functionName, err.position];
+    }
+    return assert.fail(`${source} parsed`);
+  };
+  for (const implicit of [false, true]) {
+    assert.deepEqual(unknown("f(2)", implicit), ["f", 0]);
+    assert.deepEqual(unknown("1 + foo (2)", implicit), ["foo", 4]);
+    assert.deepEqual(unknown("g(1,2)", implicit), ["g", 0]);
+    assert.deepEqual(unknown("sin(f(2))", implicit), ["f", 4]);
+    assert.deepEqual(unknown("x(x+1)", implicit), ["x", 0]);
+    assert.deepEqual(unknown("mymax(1, 2)", implicit), ["mymax", 0]);
+  }
+  assert.deepEqual(unknown("1 2 xy g(3)", true), ["g", 7]);
+  assert.deepEqual(unknown("x_1(2)", true), ["x_1", 0]);
+
+  const strict = (source: string) =>
+    Symbolic.toString(Symbolic.parse(source, { calls: "strict", implicitMultiplication: true }));
+  assert.equal(strict("2x + 3(x+1)(x-1)"), "2*x + 3*(x + 1)*(x - 1)");
+  assert.equal(strict("x sin(x)"), "x*sin(x)");
+  assert.equal(strict("pi(x+1)"), "3.141592653589793*(x + 1)");
+  for (const name of FUNCTION_NAMES) {
+    const args = { sum: "i,1,3,i", product: "i,1,3,i", clamp: "1,2,3", piecewise: "1,2,3", log: "2,8" }[name];
+    const binary = ["atan2", "hypot", "min", "max", "gcd", "lcm"].includes(name);
+    const source = `${name}(${args ?? (binary ? "1,2" : "1")})`;
+    assert.deepEqual(Symbolic.parse(source, { calls: "strict" }), Symbolic.parse(source));
+  }
+});
+
+test("without the calls option an unknown call parses as before (issue #111)", () => {
+  assert.equal(Symbolic.toString(Symbolic.parse("f(2)", { implicitMultiplication: true })), "f*2");
+  assert.equal(Symbolic.toString(Symbolic.parse("foo(2)", { implicitMultiplication: true })), "f*o*o*2");
+  assert.equal(Symbolic.toString(Symbolic.parse("x(x+1)", { implicitMultiplication: true })), "x*(x + 1)");
+  assert.throws(() => Symbolic.parse("f(2)"), /^Error: Unexpected token at 1: \(2\)$/);
+});
+
+test("fromLatex with { calls: 'strict' } still reads products LaTeX spells unambiguously", () => {
+  const read = (latex: string) =>
+    Symbolic.toString(Symbolic.fromLatex(latex, { calls: "strict", implicitMultiplication: true }));
+  assert.equal(read("x\\sin(x)"), "x*sin(x)");
+  assert.equal(read("x \\frac12"), "x*(1/2)");
+  assert.equal(read("x|y|"), "x*abs(y)");
+  assert.equal(read("x\\pi\\sqrt{x}"), "x*3.141592653589793*sqrt(x)");
+  assert.equal(read("a\\operatorname{sech}(x)"), "a*sech(x)");
+  assert.throws(() => read("f\\left(2\\right)"), UnknownFunctionError);
+});
+
+test("evaluate gives NaN for an unbound variable, and throws with declaredVariables (issue #111)", () => {
+  assert.ok(Number.isNaN(Symbolic.evaluate("a+1", {})));
+  assert.throws(() => Symbolic.evaluate("a+1", {}, { declaredVariables: [] }), UndeclaredVariableError);
 });

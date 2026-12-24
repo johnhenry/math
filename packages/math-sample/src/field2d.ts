@@ -8,6 +8,7 @@ export interface Grid2Options extends Budget, Cancellable {
   grid?: number | [number, number];
 }
 
+/** Double precision (`Float64Array`), as all {@link Samples}. */
 export interface ImplicitCurve {
   /**
    * Segments as rows: each segment is two rows (its endpoints) followed by one `NaN` separator row, so
@@ -138,6 +139,7 @@ export function sampleImplicit(
   return { segments: toSamples(flat), segmentCount: flat.length / 4, progress: p };
 }
 
+/** Double precision (`Float64Array`), as all {@link Samples}. */
 export interface Contours {
   levels: number[];
   /** One entry per level, in `levels` order. */
@@ -186,6 +188,7 @@ export function sampleContours(
   };
 }
 
+/** Double precision (`Float64Array`). */
 export interface GradientField {
   columns: number;
   rows: number;
@@ -258,6 +261,7 @@ export function sampleGradient(
   };
 }
 
+/** Double precision (`Float64Array`), as all {@link Samples}. */
 export interface JoinedCurve {
   /**
    * Polylines as rows, one `NaN` separator row between them (never first or last), so `runsOf` yields one run per

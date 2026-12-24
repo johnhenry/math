@@ -17,7 +17,7 @@ export interface YRange {
  * Sampled curve as two parallel typed arrays. A row whose `y` is `NaN` is a
  * gap: the curve is not drawn between the rows on either side of it (a pole,
  * a domain edge, a jump). Gaps are never first, last, or adjacent to another
- * gap.
+ * gap. Double precision (`Float64Array`).
  */
 export interface Samples {
   x: Float64Array;

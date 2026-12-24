@@ -1,7 +1,7 @@
 # @johnhenry/math-sample
 
 Sampling for plots (1D curves, 2D implicit/contour/gradient fields, 3D meshes, complex rasters, ODEs, series), as a library with no DOM in it. Give it a `(x) => number`
-(or an `@johnhenry/math` expression) and a viewport; get back `Float64Array`s
+(or an `@johnhenry/math` expression) and a viewport; get back typed arrays
 with the poles and jumps already turned into gaps, plus the viewport maths,
 "nice" ticks and SVG path output a plot needs. Pure ESM, zero runtime
 dependencies, no globals beyond the language: it runs unchanged in a Web
@@ -137,9 +137,9 @@ the time limit". The time limit is checked per row, so one row can overrun it.
 
 | Function | Returns |
 |---|---|
-| `sampleSurface(f(x, y), xDomain, yDomain, { columns, rows, zRange, ...budget })` | `Mesh` for `z = f(x, y)` |
-| `sampleParametricSurface(f(u, v) => [x, y, z], uDomain, vDomain, opts)` | `Mesh` |
-| `sampleSpaceCurve(f(t) => [x, y, z], tDomain, { samples, maxStep, ...budget })` | `Curve3` |
+| `sampleSurface(f(x, y), xDomain, yDomain, { columns, rows, zRange, gradient, ...budget })` | `Mesh` for `z = f(x, y)` |
+| `sampleParametricSurface(f(u, v) => [x, y, z], uDomain, vDomain, { columns, rows, normal, ...budget })` | `Mesh` |
+| `sampleSpaceCurve(f(t) => [x, y, z], tDomain, { samples, maxStep, adaptive, maxAngle, maxDepth, ...budget })` | `Curve3` |
 | `curve3Runs(curve)` | `[start, end)` row ranges of consecutive data |
 | `sampleVectorField3(f(x, y, z) => [a, b, c], xD, yD, zD, { grid, ...budget })` | `VectorField3` |
 
@@ -155,6 +155,22 @@ a neighbouring vertex's normal. Mind the sign: `dP/du x dP/dv` on the usual sphe
 `Curve3` is `{ positions: Float64Array (3 per row), t, count, progress }` with `NaN` rows as gaps (never first,
 last or adjacent). `VectorField3` is `{ origins, vectors, magnitudes: Float32Array, maxMagnitude, count,
 skipped, progress }`; points where the field is non-finite are dropped and counted in `skipped`.
+
+**Exact normals.** Normals are finite differences of the vertex grid by default. If you have the derivatives, pass
+`gradient: (x, y) => [fx, fy]` to `sampleSurface`, or `normal: (u, v) => [nx, ny, nz]` (any length) to
+`sampleParametricSurface`. A vertex where the function is not finite (or the normal is zero) keeps the finite-difference
+normal. A supplied `normal` must point to the `dP/du x dP/dv` side, because the triangle winding follows the parameters.
+With either option each vertex counts as two cells of `maxCells`.
+
+```ts
+sampleSurface((x, y) => x * x + y * y, d, d, { columns: 9, rows: 9, gradient: (x, y) => [2 * x, 2 * y] });
+```
+
+**Adaptive space curves.** `sampleSpaceCurve(f, t, { samples: 64, adaptive: true })` bisects an interval of the base grid
+while the chords from its ends to its midpoint turn by more than `maxAngle` (radians, default 0.05), up to `maxDepth`
+(default 4) times, so straight stretches cost one extra evaluation each and bends get the points. Off by default. An S-bend
+whose midpoint falls on the line between the interval's ends is missed; raise `samples`.
+If the budget runs out inside an interval, that interval is left unrefined and the curve stops there.
 
 ### Complex functions
 
@@ -188,8 +204,10 @@ skipped, progress }`; points where the field is non-finite are dropped and count
 - `samplePhasePortrait(F(x, y) => [dx, dy], xDomain, yDomain, { grid, seeds, tMax, fixedPointStarts })`:
   `{ field, trajectories, fixedPoints, progress }`. Fixed points are found by Newton from a grid of starts
   and classified from the Jacobian by `classifyFixedPoint(J)`: `stable/unstable node`, `saddle`,
-  `stable/unstable spiral`, `center`, the star/degenerate case, or `non-hyperbolic` (det ~ 0; linearisation
+  `stable/unstable spiral`, `center`, `stable/unstable star or degenerate node`, or `non-hyperbolic` (det ~ 0; linearisation
   says nothing). A `center` is a linear classification: the nonlinear system may spiral.
+  For the star/degenerate types only, `repeated` is `"star"` (the Jacobian is a multiple of the identity, within
+  tolerance) or `"degenerate"` (one eigenvector direction).
 
 ### Series
 
@@ -220,6 +238,18 @@ skipped, progress }`; points where the field is non-finite are dropped and count
   segments of rounding-error length (the curve passing exactly through a grid node) are dropped.
 - `sampleGradient(fx, fy, xDomain, yDomain, { grid })`: arrow tails and components with magnitudes.
 
+## Typed array precision
+
+Every sampler computes in doubles. The output type depends on what the arrays are for:
+
+| Output | Type |
+|---|---|
+| `Mesh` (`positions`, `normals`), `VectorField3` (`origins`, `vectors`, `magnitudes`), `ComplexRaster` (`re`, `im`, `abs`, `arg`): data for a GPU buffer or texture | `Float32Array` |
+| Everything else: `Samples` (1D curves, implicit curves, contours, partial sums, solution curves), `Curve3`, `ConformalLine`, `GradientField`, `SlopeField`, `Trajectory`, `PhasePortrait`, `NumericSeries`, `FourierCoefficients`, `taylorCoefficients` | `Float64Array` |
+
+`Mesh.indices` is a `Uint32Array` and `Mesh.valid` a `Uint8Array`. There is no option to change the type; convert with
+`Float32Array.from(curve.positions)`. Going the other way does not bring back the digits a `Float32Array` dropped.
+
 ## What it does not do (yet)
 
 - **Implicit multiplication is opt-in.** `2x` fails to parse by default; write
@@ -230,11 +260,11 @@ skipped, progress }`; points where the field is non-finite are dropped and count
   than a cell and isolated points can be missed (the quadtree/interval variant needs
   `Symbolic.evaluateInterval`, johnhenry/math#108).
   `sampleImplicit` and `sampleContours` return unjoined segments; pass them to `joinSegments` for polylines.
-- **Meshes are uniform grids.** No adaptive refinement for surfaces or space curves; normals come from
-  finite differences of the vertex grid (one-sided at holes and edges), not from analytic gradients.
+- **Meshes are uniform grids.** No adaptive refinement for surfaces (space curves have `adaptive: true`). Unless you
+  pass `gradient` or `normal`, normals come from finite differences of the vertex grid (one-sided at holes and edges).
 - **Budgets stop at row boundaries**, and the time limit is only checked there. The ODE integrators take
   `maxSteps`, not a budget.
-- **Polar/parametric 2D curves and 3D adaptive sampling** are not here; wrap `sampleSpaceCurve`
+- **Polar/parametric 2D curves** are not here; wrap `sampleSpaceCurve`
   (with `z = 0`) or sample a parametric function through `sampleUniform` on each coordinate.
 - **Gaps from steep or fast-oscillating functions.** Jump detection is a
   heuristic; a function that oscillates faster than the grid resolves can read
@@ -242,8 +272,7 @@ skipped, progress }`; points where the field is non-finite are dropped and count
 - **Double-root and tangent roots are missed** by `findRoots` (no sign change).
 - **No memoization or debouncing.** Callers own caching; use `isCancelled` to
   drop stale work.
-- **Typed output is `Float64Array` only.** Convert with `Float32Array.from(s.y)`
-  if you need less.
+- **No precision option.** Each sampler has one output type; see [Typed array precision](#typed-array-precision).
 
 ## Tests
 

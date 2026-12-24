@@ -153,10 +153,12 @@ export {
   type ParseOptions,
   ProductNotDifferentiableError,
   SeriesDivergesError,
+  type SimplifyOptions,
   SingularSystemError,
   Symbolic,
   SystemDidNotConvergeError,
   UndeclaredVariableError,
+  UnknownFunctionError,
 } from "./Symbolic.ts";
 export { Type, TypeTag } from "./Type.ts";
 // Utilities & leaves

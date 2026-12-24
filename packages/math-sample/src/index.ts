@@ -32,6 +32,8 @@ export {
   type Mesh,
   type MeshOptions,
   type ParametricSurfaceFn,
+  type ParametricSurfaceOptions,
+  type SurfaceOptions,
   sampleParametricSurface,
   sampleSpaceCurve,
   sampleSurface,

@@ -2,7 +2,8 @@ import { assertCount, assertRange, type Budget, type Cancellable, Meter, type Pr
 import type { Domain } from "./sample.ts";
 
 /**
- * Triangle mesh as typed arrays, ready for a GPU buffer.
+ * Triangle mesh as typed arrays, ready for a GPU buffer: `positions` and `normals` are single precision
+ * (`Float32Array`), rounded from the doubles the sampler computes with; `bounds` is not rounded.
  *
  * - `positions` and `normals` hold `vertexCount * 3` floats (x, y, z per vertex).
  * - `indices` holds triangles (3 per triangle), counter-clockwise seen from the side the normals point to.
@@ -32,6 +33,23 @@ export interface MeshOptions extends Budget, Cancellable {
   zRange?: { min: number; max: number };
 }
 
+export interface SurfaceOptions extends MeshOptions {
+  /**
+   * The gradient `[df/dx, df/dy]`, for exact normals: `(-fx, -fy, 1)` normalised. A vertex where it is not finite
+   * gets the finite-difference normal. Called once per valid vertex; with it, a vertex counts as two cells of `maxCells`.
+   */
+  gradient?: (x: number, y: number) => readonly [number, number];
+}
+
+export interface ParametricSurfaceOptions extends MeshOptions {
+  /**
+   * The normal at `(u, v)`, of any length; it is normalised. It must point to the `dP/du x dP/dv` side: the triangle
+   * winding follows the parameters, not this function. A vertex where it is zero or not finite gets the
+   * finite-difference normal. Called once per valid vertex; with it, a vertex counts as two cells of `maxCells`.
+   */
+  normal?: (u: number, v: number) => readonly [number, number, number];
+}
+
 export type Fn2 = (x: number, y: number) => number;
 export type ParametricSurfaceFn = (u: number, v: number) => readonly [number, number, number];
 export type CurveFn3 = (t: number) => readonly [number, number, number];
@@ -46,6 +64,7 @@ function build(
   options: MeshOptions,
   rangeZ: MeshOptions["zRange"],
   flip: boolean,
+  normalAt?: (u: number, v: number) => readonly [number, number, number],
 ): Mesh {
   const columns = options.columns ?? 64;
   const rows = options.rows ?? 64;
@@ -56,10 +75,12 @@ function build(
   const meter = new Meter(options, options);
   const pos = new Float64Array(columns * rows * 3).fill(Number.NaN);
   const ok = new Uint8Array(columns * rows);
+  const given = normalAt ? new Float64Array(columns * rows * 3) : undefined; // unit normals; 0, 0, 0 where unusable
+  const rowCost = normalAt ? 2 * columns : columns;
   let done = 0;
   let reason: "cells" | "time" | undefined;
   for (let j = 0; j < rows; j++) {
-    reason = meter.check(columns);
+    reason = meter.check(rowCost);
     if (reason) break;
     const v = j === rows - 1 ? vDom.max : vDom.min + ((vDom.max - vDom.min) * j) / (rows - 1);
     for (let i = 0; i < columns; i++) {
@@ -71,9 +92,14 @@ function build(
         pos[3 * k + 1] = p[1];
         pos[3 * k + 2] = p[2];
         ok[k] = 1;
+        if (normalAt && given) {
+          const n = normalAt(u, v);
+          const len = Math.hypot(n[0], n[1], n[2]);
+          if (len > 0 && Number.isFinite(len)) for (let c = 0; c < 3; c++) given[3 * k + c] = (n[c] as number) / len;
+        }
       }
     }
-    meter.spend(columns);
+    meter.spend(rowCost);
     done++;
   }
   const usedRows = done;
@@ -93,13 +119,18 @@ function build(
       }
     }
   }
-  // normals: cross of central/one-sided differences over valid neighbours
+  // normals: the supplied ones where usable, else the cross of central/one-sided differences over valid neighbours
   const at = (i: number, j: number) => 3 * (j * columns + i);
   const isOk = (i: number, j: number) =>
     i >= 0 && i < columns && j >= 0 && j < usedRows && valid[j * columns + i] === 1;
   for (let j = 0; j < usedRows; j++) {
     for (let i = 0; i < columns; i++) {
       if (!isOk(i, j)) continue;
+      const g = at(i, j);
+      if (given && (given[g] !== 0 || given[g + 1] !== 0 || given[g + 2] !== 0)) {
+        for (let c = 0; c < 3; c++) normals[g + c] = given[g + c] as number;
+        continue;
+      }
       const iA = isOk(i - 1, j) ? i - 1 : i;
       const iB = isOk(i + 1, j) ? i + 1 : i;
       const jA = isOk(i, j - 1) ? j - 1 : j;
@@ -186,25 +217,34 @@ function build(
 /**
  * Sample the surface `z = f(x, y)` on a regular grid. Normals point up (`+z` side). Non-finite values, and
  * values outside `options.zRange`, become holes. When the budget ends early, `rows` is the number of grid
- * rows built and `progress` says why.
+ * rows built and `progress` says why. Normals are finite differences of the grid unless `options.gradient` is given.
  */
-export function sampleSurface(f: Fn2, xDomain: Domain, yDomain: Domain, options: MeshOptions = {}): Mesh {
-  return build((x, y) => [x, y, f(x, y)], xDomain, yDomain, options, options.zRange, false);
+export function sampleSurface(f: Fn2, xDomain: Domain, yDomain: Domain, options: SurfaceOptions = {}): Mesh {
+  const { gradient } = options;
+  const normalAt = gradient
+    ? (x: number, y: number) => {
+        const [fx, fy] = gradient(x, y);
+        return [-fx, -fy, 1] as const;
+      }
+    : undefined;
+  return build((x, y) => [x, y, f(x, y)], xDomain, yDomain, options, options.zRange, false, normalAt);
 }
 
 /**
  * Sample a parametric surface `(u, v) -> [x, y, z]`. Normals are `dP/du x dP/dv`, so swap the parameters (or
- * negate a component) to flip them. Any non-finite coordinate makes the vertex a hole.
+ * negate a component) to flip them. Any non-finite coordinate makes the vertex a hole. The normals are finite
+ * differences of the grid unless `options.normal` is given.
  */
 export function sampleParametricSurface(
   f: ParametricSurfaceFn,
   uDomain: Domain,
   vDomain: Domain,
-  options: MeshOptions = {},
+  options: ParametricSurfaceOptions = {},
 ): Mesh {
-  return build(f, uDomain, vDomain, { ...options, zRange: undefined }, undefined, false);
+  return build(f, uDomain, vDomain, { ...options, zRange: undefined }, undefined, false, options.normal);
 }
 
+/** Double precision (`Float64Array`), like the 2D curves; use `Float32Array.from(curve.positions)` for a GPU buffer. */
 export interface Curve3 {
   /** `count * 3` doubles. A gap row is `NaN, NaN, NaN`; gaps are never first, last or adjacent to another gap. */
   positions: Float64Array;
@@ -215,32 +255,93 @@ export interface Curve3 {
 }
 
 export interface CurveOptions extends Budget, Cancellable {
-  /** Samples. Default 512. */
+  /** Samples. Default 512. With `adaptive`, the base grid that is refined. */
   samples?: number;
   /** Segments longer than this (Euclidean) become gaps, which cuts a curve at a jump. Default: no limit. */
   maxStep?: number;
+  /**
+   * Bisect each interval of the base grid where the curve bends: while the chords from its ends to its midpoint
+   * turn by more than `maxAngle`, up to `maxDepth` times. Default `false` (evenly spaced samples only).
+   */
+  adaptive?: boolean;
+  /** Largest turn between the two half-chords of an interval, in radians. Default 0.05. `adaptive` only. */
+  maxAngle?: number;
+  /** Bisections per base interval. Default 4. `adaptive` only. */
+  maxDepth?: number;
 }
 
-/** Sample a space curve `t -> [x, y, z]`; non-finite points become gaps rather than spikes. */
+/** The turn in radians from chord `a -> m` to chord `m -> b`; 0 when either has no length. */
+function turnAngle(a: readonly number[], m: readonly number[], b: readonly number[]): number {
+  const [ux, uy, uz] = [0, 1, 2].map((c) => (m[c] as number) - (a[c] as number)) as [number, number, number];
+  const [vx, vy, vz] = [0, 1, 2].map((c) => (b[c] as number) - (m[c] as number)) as [number, number, number];
+  const cross = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  return Math.atan2(cross, ux * vx + uy * vy + uz * vz); // atan2(0, 0) is 0
+}
+
+/**
+ * Sample a space curve `t -> [x, y, z]`; non-finite points become gaps rather than spikes. Samples are evenly
+ * spaced in `t`, or denser where the curve bends with `adaptive: true`. `progress` counts base-grid samples; an
+ * adaptive run whose budget ends inside an interval keeps that interval unrefined and stops after it.
+ */
 export function sampleSpaceCurve(f: CurveFn3, tDomain: Domain, options: CurveOptions = {}): Curve3 {
   const n = options.samples ?? 512;
   assertCount("samples", n);
   assertRange("t domain", tDomain);
+  const maxDepth = options.maxDepth ?? 4;
+  const maxAngle = options.maxAngle ?? 0.05;
+  if (options.adaptive) {
+    assertCount("maxDepth", maxDepth, 0);
+    if (!(maxAngle > 0)) throw new RangeError(`maxAngle must be > 0, got ${maxAngle}`);
+  }
   const meter = new Meter(options, options);
   const rows: number[] = [];
   const ts: number[] = [];
   let done = 0;
   let reason: "cells" | "time" | undefined;
   const CHUNK = 256;
-  for (let k = 0; k < n; k++) {
+  const tAt = (k: number) => (k === n - 1 ? tDomain.max : tDomain.min + ((tDomain.max - tDomain.min) * k) / (n - 1));
+  type Row = readonly [number, number, number];
+  const push = (t: number, p: Row) => {
+    ts.push(t);
+    rows.push(fin(p[0], p[1], p[2]) ? p[0] : Number.NaN, p[1], p[2]);
+  };
+  // Pushes the refinement points strictly between `ta` and `tb`.
+  const refine = (ta: number, a: Row, tb: number, b: Row, depth: number): void => {
+    if (depth >= maxDepth || !fin(a[0], a[1], a[2]) || !fin(b[0], b[1], b[2])) return;
+    reason ??= meter.check(1);
+    if (reason) return;
+    const tm = (ta + tb) / 2;
+    const m = f(tm);
+    meter.spend(1);
+    if (!fin(m[0], m[1], m[2])) {
+      push(tm, m);
+      return;
+    }
+    if (turnAngle(a, m, b) <= maxAngle) return;
+    refine(ta, a, tm, m, depth + 1);
+    push(tm, m);
+    refine(tm, m, tb, b, depth + 1);
+  };
+  if (options.adaptive) {
+    let last: Row | undefined;
+    for (let k = 0; k < n && !reason; k++) {
+      reason = meter.check(1);
+      if (reason) break;
+      const p = f(tAt(k));
+      meter.spend(1);
+      if (last) refine(tAt(k - 1), last, tAt(k), p, 0);
+      push(tAt(k), p);
+      last = p;
+      done++;
+    }
+  }
+  for (let k = 0; k < n && !options.adaptive; k++) {
     if (k % CHUNK === 0) {
       reason = meter.check(Math.min(CHUNK, n - k));
       if (reason) break;
     }
-    const t = k === n - 1 ? tDomain.max : tDomain.min + ((tDomain.max - tDomain.min) * k) / (n - 1);
-    const p = f(t);
-    ts.push(t);
-    rows.push(fin(p[0], p[1], p[2]) ? p[0] : Number.NaN, p[1], p[2]);
+    const t = tAt(k);
+    push(t, f(t));
     meter.spend(1);
     done++;
   }
@@ -249,7 +350,7 @@ export function sampleSpaceCurve(f: CurveFn3, tDomain: Domain, options: CurveOpt
   const outT: number[] = [];
   let prev: number | undefined; // index into rows of previous valid row
   let pendingGap = false;
-  for (let k = 0; k < done; k++) {
+  for (let k = 0; k < ts.length; k++) {
     const x = rows[3 * k] as number;
     if (Number.isNaN(x)) {
       pendingGap = outP.length > 0;
@@ -298,6 +399,7 @@ export function curve3Runs(c: Curve3): Array<[number, number]> {
   return runs;
 }
 
+/** Single precision (`Float32Array`), for instanced arrows on a GPU; `maxMagnitude` is not rounded. */
 export interface VectorField3 {
   /** `count * 3` floats: arrow tails. */
   origins: Float32Array;
