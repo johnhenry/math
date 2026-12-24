@@ -5,6 +5,7 @@ import { Rational } from "../src/Rational.ts";
 import { Structure } from "../src/Structure.ts";
 import {
   DegenerateOdeError,
+  type Expr,
   FUNCTION_NAMES,
   InfiniteSolutionsError,
   IntegrationSingularityError,
@@ -2182,4 +2183,77 @@ test("#112 solveOde2ndOrderConstCoeff solves initial conditions given far from 0
   for (const x of [28, 30, 31]) {
     assert.ok(Math.abs(Symbolic.evaluate(y, { x }) - Math.cosh(x - 30)) < 1e-9);
   }
+});
+
+test("fromLatex with implicitMultiplication keeps a letter apart from the function after it (issue #187)", () => {
+  assert.equal(latexIm("a\\sin(x)"), "a*sin(x)");
+  assert.equal(latexIm("a\\sin x"), "a*sin(x)");
+  assert.equal(latexIm("a \\sin(x)"), "a*sin(x)");
+  assert.equal(latexIm("a\\operatorname{sech}(x)"), "a*sech(x)");
+  assert.equal(latexIm("a\\cos^{2}(x)"), "a*cos(x)^2");
+  assert.equal(latexIm("a\\operatorname{arcsinh}(x)"), "a*asinh(x)");
+  assert.equal(latexIm("\\frac{a\\tan(x)}{2}"), "a*tan(x)/2");
+  assert.equal(latexIm("x_{a}\\sin(x)"), "x_a*sin(x)");
+  // every function name LaTeX has, after every letter
+  for (const name of FUNCTION_NAMES) {
+    if (["piecewise", "sum", "product", "clamp", "log"].includes(name)) continue;
+    const call = ["atan2", "hypot", "min", "max", "gcd", "lcm"].includes(name) ? `${name}(x, y)` : `${name}(x)`;
+    for (const letter of "abcdfghijklmnopqrstuvwxyz") {
+      const product = Symbolic.parse(`${letter}*${call}`);
+      const source = `${letter}${Symbolic.toLatex(call)}`;
+      assert.deepEqual(Symbolic.fromLatex(source, IM), product, source);
+    }
+  }
+});
+
+test("fromLatex with implicitMultiplication: a function name typed as letters still takes a braced argument", () => {
+  assert.equal(latexIm("sin{x}"), "sin(x)");
+  assert.equal(latexIm("sin\\frac{x}{2}"), "sin(x/2)");
+  assert.equal(latexIm("sin\\left(x\\right)"), "sin(x)");
+  assert.equal(latexIm("x\\frac12"), "x*(1/2)");
+  assert.equal(latexIm("2\\sqrt[5]{x}"), "2*x^(1/5)");
+  assert.equal(latexIm("1/2\\sin(x)"), "1/2*sin(x)");
+});
+
+test("toString and toLatex keep the parentheses of a negative constant base (issue #188)", () => {
+  const power = Symbolic.simplify("(-2)^x");
+  assert.equal(Symbolic.toString(power), "(-2)^x");
+  assert.equal(Symbolic.toLatex(power), "(-2)^{x}");
+  assert.equal(Symbolic.evaluate(Symbolic.toString(power), { x: 2 }), 4);
+  assert.equal(Symbolic.evaluate(Symbolic.fromLatex(Symbolic.toLatex(power)), { x: 2 }), 4);
+  assert.equal(Symbolic.toString(Symbolic.simplify("(-0.5)^x")), "(-0.5)^x");
+  // no parentheses where the sign cannot be misread
+  const minusTwo = { type: "const", value: -2 } as const;
+  const x = { type: "var", name: "x" } as const;
+  assert.equal(Symbolic.toString({ type: "pow", base: x, exp: minusTwo }), "x^-2");
+  assert.equal(Symbolic.toLatex({ type: "pow", base: x, exp: minusTwo }), "x^{-2}");
+  assert.equal(Symbolic.toString({ type: "mul", left: minusTwo, right: x }), "-2*x");
+  assert.equal(Symbolic.toString({ type: "sub", left: x, right: minusTwo }), "x - -2");
+  assert.equal(Symbolic.toString(Symbolic.parse("-2^x")), "-2^x");
+});
+
+test("simplify does not confuse (-2)^x with -(2^x) (issue #188)", () => {
+  // terms are grouped by their text, so the two used to cancel to 0
+  const e = Symbolic.simplify("sin((-2)^x) - sin(-(2^x))");
+  assert.ok(Math.abs(Symbolic.evaluate(e, { x: 2 }) - 2 * Math.sin(4)) < 1e-12);
+});
+
+test("toString round-trips a negative constant in every operand position (issue #188)", () => {
+  const minusTwo = { type: "const", value: -2 } as const;
+  const three = { type: "const", value: 3 } as const;
+  const ops = ["add", "sub", "mul", "div", "pow"] as const;
+  const build = (op: (typeof ops)[number], l: Expr, r: Expr): Expr =>
+    op === "pow" ? { type: "pow", base: l, exp: r } : { type: op, left: l, right: r };
+  const leaves: Expr[] = [minusTwo, three, { type: "neg", arg: minusTwo }];
+  for (const outer of ops)
+    for (const inner of ops)
+      for (const a of leaves)
+        for (const b of leaves)
+          for (const c of leaves)
+            for (const e of [build(outer, build(inner, a, b), c), build(outer, a, build(inner, b, c))]) {
+              const text = Symbolic.toString(e);
+              assert.equal(Symbolic.evaluate(text), Symbolic.evaluate(e), text);
+              const tex = Symbolic.toLatex(e);
+              assert.equal(Symbolic.evaluate(Symbolic.fromLatex(tex)), Symbolic.evaluate(e), tex);
+            }
 });
