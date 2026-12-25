@@ -47,6 +47,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
   `parse("a sin(x)")` and `fromLatex("a\sin(x)")` throw, as `x sin(x)` and `x\sin(x)` do; they used to give `asin(x)`.
 - `@johnhenry/math`: `Symbolic.fromLatex` without `implicitMultiplication` throws for `\pi` directly beside a name or number;
   `a\pi` used to be the variable `api` (#207).
+- `@johnhenry/math`: `Symbolic.simplify("((2*x)^1000)^1000")` keeps the power; it returned `Infinity*x^1000000`, because
+  the multiplied-out coefficient does not fit in a double (#206).
 - `@johnhenry/math`: `Symbolic.toString` and `toLatex` print a negative constant base in parentheses, `(-2)^x`, not `-2^x`,
   which means `-(2^x)`. `simplify` groups terms by that text and could cancel the two against each other (#188).
 - `@johnhenry/math`: `Symbolic.parse("toString(1)")`, or any other name from `Object.prototype`, throws like every unknown
