@@ -484,7 +484,8 @@ export interface ParseOptions {
    * With this on, a run of letters that is not a function call (`name(`) or `pi` is split into
    * single-letter variables, so `xy` is `x*y` and multi-letter variable names such as `theta` are
    * unavailable (use a subscript: `x_1` or `x_a`, which stays one variable). A letter followed by
-   * digits is a product too (`x3` is `x*3`). A function name must be followed by `(`. Space
+   * digits is a product too (`x3` is `x*3`). A function name must be followed by `(`. White space ends a word, so
+   * `a sin(x)` is `a*sin(x)` and not `asin(x)`, and `p i` is `p*i`. Space
    * between two numbers multiplies (`2 3` is `6`). Juxtaposition has the same precedence as `*`
    * and `/` and binds left to right, so `1/2x` is `(1/2)*x`; `^` binds tighter (`2x^2` is `2*(x^2)`).
    * For `fromLatex` it also lets a function with no brackets take a whole product as its argument
@@ -4212,7 +4213,8 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
 
   /**
    * Under implicit multiplication, write the `*` of a product that LaTeX spells unambiguously. Without it
-   * `a\\sin(x)` would come out as `asin(x)`. `next` is what the infix text goes on with: a name has to be kept
+   * `a\\sin(x)` would come out as `asin(x)`. Where products have to be written out, a space keeps the two names
+   * apart and the parser throws. `next` is what the infix text goes on with: a name has to be kept
    * apart always, but a `(` only with strict calls, where `x\\frac12` would read as a call of `x` (by default
    * `x(...)` is a product anyway, and `sin\\frac{x}{2}` or `sin{x}`, with the name typed as letters, is a call).
    * A function of the host's is called with `(...)` only, so `f\\frac12` is a product, or an error where products
@@ -4232,7 +4234,9 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
         return;
       }
     }
-    if (implicit && (strictCalls || next === "name") && /\w\s*$/.test(out)) out += "*";
+    if (!/\w\s*$/.test(out)) return;
+    if (implicit && (strictCalls || next === "name")) out += "*";
+    else if (!implicit && next === "name") out += " "; // the parser refuses a function name with a space in it
   };
 
   const readGroup = (): string => {
@@ -5368,10 +5372,12 @@ function hostFunctionMap(functions: ParseOptions["functions"]): Map<string, Host
 }
 
 class Parser {
+  private readonly input: string;
   private readonly s: string;
   private readonly implicit: boolean;
-  /** With strict calls, the index in the input of each character of `s`; null otherwise. */
-  private readonly origin: number[] | null;
+  private readonly strictCalls: boolean;
+  /** The index in the input of each character of `s`, to tell where white space was removed. */
+  private readonly origin: number[] = [];
   private readonly functions: Map<string, HostFunction>;
   private readonly namesLongestFirst: string[];
   /** The indices of the `sum`s and `product`s whose body is being parsed. */
@@ -5379,6 +5385,7 @@ class Parser {
   private pos = 0;
 
   constructor(input: string, options: ParseOptions = {}) {
+    this.input = input;
     this.functions = hostFunctionMap(options.functions);
     this.namesLongestFirst =
       this.functions.size === 0
@@ -5389,7 +5396,13 @@ class Parser {
     // The `*` replaces the first space, so every other character keeps its index.
     const spaced = this.implicit ? input.replace(/(\d)\s(\s*)(?=[\d.])/g, "$1*$2") : input;
     this.s = spaced.replace(/\s+/g, "");
-    this.origin = options.calls === "strict" ? [...spaced.matchAll(/\S/g)].map((m) => m.index) : null;
+    this.strictCalls = options.calls === "strict";
+    for (let i = 0; i < spaced.length; i++) if (!/\s/.test(spaced[i])) this.origin.push(i);
+  }
+
+  /** Whether the next `length` characters stand together in the input, with no white space between them. */
+  private isOneWord(length: number): boolean {
+    return this.origin[this.pos + length - 1] === this.origin[this.pos] + length - 1;
   }
 
   /**
@@ -5397,7 +5410,7 @@ class Parser {
    * as the input spells it (`x sin(x)` is two words, `xsin(x)` is one), before implicit multiplication splits it.
    */
   private rejectUnknownCall(): void {
-    if (this.origin === null) return;
+    if (!this.strictCalls) return;
     const word = /^[a-zA-Z_]\w*/.exec(this.s.slice(this.pos))?.[0] ?? "";
     const start = this.origin[this.pos];
     let length = 1;
@@ -5571,12 +5584,15 @@ class Parser {
    */
   private implicitIdentifier(): string {
     const rest = this.s.slice(this.pos);
-    const run = /^[a-zA-Z]+/.exec(rest)?.[0] ?? "";
-    const call = this.namesLongestFirst.find((f) => rest.startsWith(f) && rest[f.length] === "(");
+    let run = /^[a-zA-Z]+/.exec(rest)?.[0] ?? "";
+    while (run !== "" && !this.isOneWord(run.length)) run = run.slice(0, -1);
+    const call = this.namesLongestFirst.find(
+      (f) => rest.startsWith(f) && rest[f.length] === "(" && this.isOneWord(f.length),
+    );
     if (call) return call;
     const bare = this.namesLongestFirst.find((f) => f.length > 1 && run.startsWith(f));
     if (bare) throw new Error(`Function ${bare} needs parentheses: ${bare}(...)`);
-    if (rest.startsWith("pi")) return "pi";
+    if (run.startsWith("pi")) return "pi";
     const sub = /^[a-zA-Z]_(?:\d+|[a-zA-Z])/.exec(rest);
     return sub ? sub[0] : rest[0];
   }
@@ -5622,6 +5638,16 @@ class Parser {
     if (idMatch) {
       this.rejectUnknownCall();
       const name = this.implicit ? this.implicitIdentifier() : idMatch[0];
+      if (
+        this.s[this.pos + name.length] === "(" &&
+        !this.isOneWord(name.length) &&
+        (FUNCTION_NAMES.includes(name) || this.functions.has(name))
+      ) {
+        const typed = this.input.slice(this.origin[this.pos], this.origin[this.pos + name.length - 1] + 1);
+        throw new Error(
+          `Unexpected white space in "${typed}(": write * for a product, or ${name}(...) for the function`,
+        );
+      }
       this.pos += name.length;
       const hostFunction = this.peek() === "(" ? this.functions.get(name) : undefined;
       if (hostFunction) return this.hostCall(name, hostFunction);

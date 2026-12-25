@@ -36,6 +36,9 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 - `@johnhenry/math`: `Symbolic.fromLatex` with `implicitMultiplication` reads `a\sin(x)` as `a*sin(x)`, not `asin(x)`; likewise
   for a letter before `\operatorname{sech}` and the like. `arc\sin(x)` is therefore a product too: write `\arcsin(x)` (#187).
+- `@johnhenry/math`: a function name is no longer put together across white space or a LaTeX command (#195). With
+  `implicitMultiplication`, `Symbolic.parse("a sin(x)")` is `a*sin(x)`, not `asin(x)`, and `p i` is `p*i`. Without it,
+  `parse("a sin(x)")` and `fromLatex("a\sin(x)")` throw, as `x sin(x)` and `x\sin(x)` do; they used to give `asin(x)`.
 - `@johnhenry/math`: `Symbolic.toString` and `toLatex` print a negative constant base in parentheses, `(-2)^x`, not `-2^x`,
   which means `-(2^x)`. `simplify` groups terms by that text and could cancel the two against each other (#188).
 - `@johnhenry/math`: `Symbolic.parse("toString(1)")`, or any other name from `Object.prototype`, throws like every unknown
