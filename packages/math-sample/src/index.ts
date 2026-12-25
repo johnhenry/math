@@ -98,6 +98,7 @@ export {
   sampleSeriesPartialSums,
   sampleTaylorPartialSums,
 } from "./series.ts";
+export { type AdaptiveSurfaceOptions, type IndexedMesh, sampleSurfaceAdaptive } from "./surface-adaptive.ts";
 export { type AxesOptions, axesToSvg, type PathOptions, samplesToSvgPath, svgDocument, type XY } from "./svg.ts";
 export { formatTick, niceTicks, tickStep } from "./ticks.ts";
 export {
