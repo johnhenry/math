@@ -2630,6 +2630,38 @@ test("simplify gives up early on a division or a power that cannot give a shorte
   assert.equal(Symbolic.toString(Symbolic.simplify("((2*x)^1000)^50/((2*x)^1000)^50")), "1");
 });
 
+test("simplify does not combine constants to Infinity or 0 (issue #211)", () => {
+  for (const [text, want] of [
+    ["1e200*(1e200*x)", "1e+200*(1e+200*x)"], // was Infinity*x, as were the next four
+    ["(1e200*x)*(1e200*y)", "1e+200*x*(1e+200*y)"],
+    ["1e308*x + 1e308*x", "1e+308*x + 1e+308*x"],
+    ["x/1e-200/1e-200", "1e+200*x/1e-200"],
+    ["sin(1e200*(1e200*x))", "sin(1e+200*(1e+200*x))"],
+    ["1e-200*(1e-200*x)", "1e-200*(x/1e+200)"], // was 0
+    ["x/1e200/1e200", "x/1e+200/1e+200"], // was 0
+    ["x^1e308*x^1e308", "x^1e+308*x^1e+308"], // was x^Infinity
+    // everything else is still combined
+    ["1e308*x + 1e308*x + y + y", "1e+308*x + 1e+308*x + 2*y"],
+    ["1e308*x + 1e308*x - 1e308*x", "1e+308*x"],
+    ["2*(1e200*(1e200*x))*3", "6*(1e+200*(1e+200*x))"],
+    ["1e200*(1e200*x) + 1e200*(1e200*x)", "2*(1e+200*(1e+200*x))"],
+    ["1e200*x*1e-200", "x"],
+    ["1e200*(1e200*x) - 1e200*(1e200*x)", "0"],
+    ["0*(1e200*(1e200*x))", "0"],
+    // Infinity, written or folded from constants alone, is what evaluating the text gives too
+    ["1e400*(2*x)", "Infinity*x"],
+    ["1e200*1e200*x", "Infinity*x"],
+  ]) {
+    for (const exact of [false, true]) {
+      const simplified = Symbolic.simplify(text, { exact });
+      assert.equal(Symbolic.toString(simplified), want, `${text}, exact: ${exact}`);
+      assert.equal(Symbolic.toString(Symbolic.simplify(simplified, { exact })), want, `${text}, twice`);
+    }
+  }
+  assert.equal(Symbolic.toString(Symbolic.expand("1e200*(1e200*x + y)")), "1e+200*(1e+200*x) + 1e+200*y");
+  assert.equal(Symbolic.evaluate(Symbolic.simplify("1e200*(1e200*x)"), { x: 1e-300 }), 1e200 * (1e200 * 1e-300));
+});
+
 test("simplify keeps a form whose coefficients do not fit in a double (issue #206)", () => {
   const cases: [string, number][] = [
     ["((2*x)^1000)^1000", 0.5], // was Infinity*x^1000000
