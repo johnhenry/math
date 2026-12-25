@@ -55,6 +55,10 @@ All of the above: #178.
 
 ### Changed
 
+- `@johnhenry/math`: `MatrixMath.leastSquares` works by QR instead of the normal equations, which lost about twice as many
+  digits as needed (#190). Linearly dependent columns are still answered with 0 in the free components, not with the
+  least-norm solution, but the free ones are now found relative to the scale of each column: always the columns that depend
+  on the ones before them. A column of very small numbers (below about `1e-6`) used to get 0 and now gets its coefficient.
 - `@johnhenry/math`: real-mode `Symbolic.toGLSL` / `toWGSL` emit an integer power of a compound base as a call of a helper,
   `mx_powi`, instead of repeating the base text (#118). `(x + 1)^3` is now `mx_powi((x + 1.0), 3)`, so code that pastes
   `expression` must also paste `helpers`, which used to be always empty in real mode. Powers of a variable or a number are

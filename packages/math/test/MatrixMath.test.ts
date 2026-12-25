@@ -411,3 +411,114 @@ test("#112 determinant, transpose and inverse: edge cases", () => {
     [4, 5, 6],
   ]); // inputs are not modified
 });
+
+// -- leastSquares by QR (issue #190) --------------------------------------------
+const closeAll = (got: Iterable<number>, want: number[], eps: number) => {
+  const x = [...got];
+  assert.equal(x.length, want.length);
+  const error = Math.hypot(...x.map((v, i) => v - want[i])) / Math.hypot(...want);
+  assert.ok(error <= eps, `relative error ${error}: ${x} is not close to ${want}`);
+};
+
+test("#190 leastSquares keeps the digits of an ill-conditioned fit", () => {
+  // 1/(1+x) by a polynomial of degree 8 on 17 points of [0, 2]; the exact solution, computed with 100 digits.
+  // numpy.linalg.lstsq is within 1e-13 of it; the normal equations were wrong in the fifth digit.
+  const xs = Array.from({ length: 17 }, (_, i) => i / 8);
+  const A = xs.map((x) => Array.from({ length: 9 }, (_, k) => x ** k));
+  const b = xs.map((x) => 1 / (1 + x));
+  const want = [
+    0.9999985592910283, -0.9989372131752284, 0.983963707220872, -0.9064121372045293, 0.70573962802585,
+    -0.413460807907143, 0.1629246281992683, -0.03761750297605289, 0.003802455399783213,
+  ];
+  closeAll(MatrixMath.leastSquares(A, b), want, 1e-11);
+  // Läuchli's matrix: AᵀA rounds to a matrix of ones
+  const e = 1e-9;
+  const lauchli = [
+    [1, 1, 1],
+    [e, 0, 0],
+    [0, e, 0],
+    [0, 0, e],
+  ];
+  closeAll(MatrixMath.leastSquares(lauchli, [3, e, e, e]), [1, 1, 1], 1e-12);
+});
+
+test("#190 leastSquares does not depend on the scale of the matrix or of a column", () => {
+  const A = [
+    [1, 2],
+    [3, -1],
+    [2, 5],
+    [0, 1],
+  ];
+  const b = [1, 2, 3, 4];
+  const want = [...MatrixMath.leastSquares(A, b)];
+  for (const k of [1e-200, 1e-20, 1e-7, 1e20, 1e200]) {
+    closeAll(
+      [
+        ...MatrixMath.leastSquares(
+          A.map((r) => r.map((v) => v * k)),
+          b,
+        ),
+      ].map((v) => v * k),
+      want,
+      1e-13,
+    );
+    const [x, y] = MatrixMath.leastSquares(
+      A.map(([p, q]) => [p, q * k]),
+      b,
+    ) as unknown as [number, number];
+    closeAll([x, y * k], want, 1e-13);
+  }
+});
+
+test("#190 leastSquares: a column that depends on the ones before it gets 0, at any scale", () => {
+  const p = [1, 2, 3, 5];
+  const q = [0.1, -0.7, 0.3, 0.2];
+  for (const k of [1e-15, 1, 1e15]) {
+    // columns: p, 0.3p, q, zeros, p/3 - 7q
+    const A = p.map((v, i) => [v, 0.3 * v * k, q[i], 0, (v / 3 - 7 * q[i]) * k]);
+    const x = [
+      ...MatrixMath.leastSquares(
+        A,
+        p.map((v, i) => 2 * v - 3 * q[i]),
+      ),
+    ];
+    closeAll(x, [2, 0, -3, 0, 0], 1e-14);
+    assert.deepEqual([x[1], x[3], x[4]], [0, 0, 0]);
+  }
+  // more columns than rows: the ones that are left over are free
+  const wide = [
+    ...MatrixMath.leastSquares(
+      [
+        [1, 1, 1, 0.1],
+        [1, 2, 3, 0.7],
+      ],
+      [3, 5],
+    ),
+  ];
+  closeAll(wide, [1, 2, 0, 0], 1e-14);
+  assert.deepEqual(wide.slice(2), [0, 0]);
+  assert.deepEqual(
+    [
+      ...MatrixMath.leastSquares(
+        [
+          [0, 0],
+          [0, 0],
+        ],
+        [1, 2],
+      ),
+    ],
+    [0, 0],
+  );
+});
+
+test("#190 leastSquares takes hundreds of thousands of rows", () => {
+  const A = Array.from({ length: 200_000 }, (_, i) => [1, i]);
+  closeAll(
+    MatrixMath.leastSquares(
+      A,
+      A.map(([, x]) => 3 * x - 1),
+    ),
+    [-1, 3],
+    1e-9,
+  );
+});

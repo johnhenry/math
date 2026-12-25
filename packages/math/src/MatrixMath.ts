@@ -103,6 +103,81 @@ function solveColumns(A: number[][], B: number[][]): number[][] {
   return Y;
 }
 
+/** The 2-norm without overflow or underflow, and without a spread that a long column would overflow the stack with. */
+function norm2(v: number[]): number {
+  let max = 0;
+  for (const x of v) {
+    const a = Math.abs(x);
+    if (!(a <= max)) max = a; // also when `a` is NaN
+  }
+  if (max === 0 || !Number.isFinite(max)) return max;
+  let sum = 0;
+  for (const x of v) sum += (x / max) ** 2;
+  return max * Math.sqrt(sum);
+}
+
+/**
+ * Least squares by modified Gram-Schmidt on the columns of `A` and then on `b`, which is backward stable (unlike
+ * multiplying `b` by an explicit `Qᵀ`). Columns are taken in order. One is skipped, and its component left 0, when what
+ * remains of it is no larger than the possible rounding error: `max(m, n) * EPSILON` times the sizes of the terms that
+ * cancelled, which is the test {@link eliminate} makes for a pivot.
+ */
+function solveLeastSquares(a: number[][], b: number[]): number[] {
+  const m = a.length;
+  const n = a[0].length;
+  const Q: number[][] = []; // orthonormal; Q[k] comes from column used[k]
+  const R: number[][] = []; // R[k] is column k of the triangular factor
+  const used: number[] = [];
+  const scales: number[] = [];
+  const columns: number[][] = [];
+
+  /** Remove the components of `v` along `Q` from it, and return them. */
+  const project = (v: number[]): number[] =>
+    Q.map((q) => {
+      let dot = 0;
+      for (let i = 0; i < m; i++) dot += q[i] * v[i];
+      for (let i = 0; i < m; i++) v[i] -= dot * q[i];
+      return dot;
+    });
+  /** Solve `R·x = y`. */
+  const backSubstitute = (y: number[]): number[] => {
+    const x = [...y];
+    for (let k = x.length - 1; k >= 0; k--) {
+      x[k] /= R[k][k];
+      for (let i = 0; i < k; i++) x[i] -= R[k][i] * x[k];
+    }
+    return x;
+  };
+
+  for (let j = 0; j < n && Q.length < m; j++) {
+    const column = a.map((row) => row[j]);
+    const size = norm2(column);
+    if (size === 0) continue;
+    // Scaling by a power of two is exact, and keeps the products below in range.
+    const scale = Number.isFinite(size) ? 2 ** Math.floor(Math.log2(size)) : 1;
+    const scaled = column.map((x) => x / scale); // norm from 1 to 2
+    const v = [...scaled];
+    const along = project(v);
+    const rest = norm2(v);
+    const cancelled = backSubstitute(along).reduce((s, c) => s + 2 * Math.abs(c), 2);
+    if (rest <= Math.max(m, n) * ROUNDING * cancelled) continue;
+    Q.push(v.map((x) => x / rest));
+    R.push([...along, rest]);
+    used.push(j);
+    scales.push(scale);
+    columns.push(scaled);
+  }
+  const y = backSubstitute(project([...b]));
+  // One step of refinement: it takes the last rounding errors off, so data with a simple exact answer gives that answer.
+  const residual = a.map((_, i) => y.reduce((s, value, k) => s - columns[k][i] * value, b[i]));
+  const correction = backSubstitute(project(residual));
+  const x: number[] = new Array(n).fill(0);
+  y.forEach((value, k) => {
+    x[used[k]] = (value + correction[k]) / scales[k];
+  });
+  return x;
+}
+
 /** Solves `A·x = b`, setting a component whose pivot is below `1e-12` to 0. Internal: not exported from the package. */
 export function solveZeroingFree(a: number[][], rhs: number[]): Vector<number> {
   const n = a.length;
@@ -420,16 +495,16 @@ export class MatrixMath {
   }
 
   /**
-   * Least-squares solution of an overdetermined system `A·x ≈ b` (normal equations). With linearly dependent
-   * columns there are many solutions; this returns one with the free components set to 0 instead of throwing.
+   * Least-squares solution of `A·x ≈ b` by QR, as accurate as the data allow (`numpy.linalg.lstsq` for a matrix of
+   * full column rank).
+   *
+   * When some columns depend on others there are many solutions. This returns the one that uses the first
+   * independent columns: a column that is, to working precision, a combination of the columns before it gets a 0. So
+   * does every column too many when `A` has more columns than rows. That is not the solution of least norm, which is
+   * `MatrixMath.pseudoInverse(A)` times `b`. The test does not depend on the scale of a column.
    */
   static leastSquares(A: MatrixInput, b: number[] | Vector<number>): Vector<number> {
-    const a = raw(A);
-    const at = transposeRaw(a);
-    const ata = matmul(at, a);
-    const rhs = [...(b as Iterable<number>)];
-    const atb = at.map((row) => row.reduce((s, v, j) => s + v * rhs[j], 0));
-    return solveZeroingFree(ata, atb);
+    return vec(solveLeastSquares(raw(A), [...(b as Iterable<number>)]));
   }
 
   /** The Moore-Penrose pseudo-inverse `A⁺` (via SVD). */
