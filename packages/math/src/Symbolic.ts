@@ -2190,7 +2190,8 @@ function flattenMonomial(e: Expr, exact: boolean): Term {
     const l = flattenMonomial(e.left, exact);
     const r = flattenMonomial(e.right, exact);
     const coeff = coeffMul(l.coeff, r.coeff);
-    if (coeffLost(coeff, l.coeff, r.coeff)) return atomTerm(mul(rebuildAdditive([l]), rebuildAdditive([r])), exact);
+    if (coeffLost("*", coeff, l.coeff, r.coeff))
+      return atomTerm(mul(rebuildAdditive([l]), rebuildAdditive([r])), exact);
     return mergeFactors(coeff, [...l.factors, ...r.factors]);
   }
   // A division by a nonzero constant is just a fractional coefficient --
@@ -2202,7 +2203,7 @@ function flattenMonomial(e: Expr, exact: boolean): Term {
   if (e.type === "div" && divisor !== null && !coeffIsZero(divisor)) {
     const inner = flattenMonomial(e.left, exact);
     const coeff = coeffDiv(inner.coeff, divisor);
-    if (coeffLost(coeff, inner.coeff, divisor)) return atomTerm(div(rebuildAdditive([inner]), e.right), exact);
+    if (coeffLost("/", coeff, inner.coeff, divisor)) return atomTerm(div(rebuildAdditive([inner]), e.right), exact);
     return { coeff, factors: inner.factors };
   }
   const one: Coeff = exact ? Rational.One : 1;
@@ -2221,18 +2222,32 @@ function atomTerm(base: Expr, exact: boolean): Term {
   return { coeff: one, factors: [{ base, exp: one }] };
 }
 
+/** The smallest double with all 53 bits. Smaller ones have fewer the nearer they are to 0. */
+const MIN_NORMAL = 2 ** -1022;
+
 /**
- * Whether `a op b` was too large or too small for a double. `1e200*(1e200*x)` is `1e100` at `x = 1e-300`, so the two
- * constants cannot become `Infinity`; such operands are not combined.
+ * Whether `a op b` (`*` or `/`) was too large or too small for a double. `1e200*(1e200*x)` is `1e100` at `x = 1e-300`,
+ * so the two constants cannot become `Infinity`; such operands are not combined. Nor are those whose result keeps only
+ * some of its digits: `(2/3)*(5e-324*x)` is not `5e-324*x`.
  */
-function coeffLost(result: Coeff, a: Coeff, b: Coeff): boolean {
-  if (typeof result !== "number" || !Number.isFinite(coeffNumber(a)) || !Number.isFinite(coeffNumber(b))) return false;
-  return !Number.isFinite(result) || (result === 0 && !coeffIsZero(a) && !coeffIsZero(b));
+function coeffLost(op: "*" | "/", result: Coeff, a: Coeff, b: Coeff): boolean {
+  if (typeof result !== "number") return false;
+  const x = coeffNumber(a);
+  const y = coeffNumber(b);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  if (!Number.isFinite(result)) return true;
+  if (Math.abs(result) >= MIN_NORMAL || x === 0 || y === 0) return false;
+  if (result === 0) return true;
+  // the same with one operand made larger has all its digits
+  const scale = 2 ** 600;
+  const full = op === "/" ? (x * scale) / y : Math.abs(x) < Math.abs(y) ? x * scale * y : y * scale * x;
+  return full !== result * scale;
 }
 
-/** The same for `a + b`, where 0 is the right answer for `a - a`. */
+/** The same for `a + b`. Only a sum that is too large is wrong: those near 0 are exact. */
 function sumLost(sum: Coeff, a: Coeff, b: Coeff): boolean {
-  return !coeffIsZero(sum) && coeffLost(sum, a, b);
+  if (typeof sum !== "number" || Number.isFinite(sum)) return false;
+  return Number.isFinite(coeffNumber(a)) && Number.isFinite(coeffNumber(b));
 }
 
 function mergeFactors(coeff: Coeff, factors: Factor[]): Term {
@@ -5004,8 +5019,29 @@ function monomialExpr(exps: number[], ctx: RatCtx): Expr | null {
 
 /** A nonzero coefficient as a constant. One too large or too small for a double has none: keep the original form. */
 function finiteNum(value: number): Expr {
-  if (!Number.isFinite(value) || value === 0) throw new RatBail();
+  if (!Number.isFinite(value) || Math.abs(value) < MIN_NORMAL) throw new RatBail();
   return num(value);
+}
+
+/**
+ * Give up on a term whose constants, multiplied, are too large or too small for a double. Such constants are atoms, as
+ * `1e-310` and `1e-300` have no small fraction, and a term puts them side by side: `1e-310*1e-300` evaluates to 0.
+ */
+function checkConstants(t: PolyTerm, ctx: RatCtx): void {
+  let product = 1;
+  const multiply = (factor: number): void => {
+    const next = product * factor;
+    if (coeffLost("*", next, product, factor)) throw new RatBail();
+    product = next;
+  };
+  for (const [i, exponent] of t.exps.entries()) {
+    const atom = ctx.atoms[i];
+    if (!exponent || atom.type !== "const" || !Number.isFinite(atom.value)) continue;
+    const power = atom.value ** exponent;
+    if (exponent > 1 && !(Math.abs(power) >= MIN_NORMAL && Number.isFinite(power))) throw new RatBail();
+    multiply(power);
+  }
+  multiply(t.c.toNumber()); // it stands in front, so it is multiplied last
 }
 
 /** A polynomial as a descending-degree sum; fractional coefficients print as `p*m/q` (a constant as a float, unless exact). */
@@ -5018,6 +5054,7 @@ function polyToTree(p: Poly, ctx: RatCtx): Expr {
   });
   let out: Expr | null = null;
   for (const t of ordered) {
+    checkConstants(t, ctx);
     const negative = t.c.sign < 0;
     const abs = t.c.abs();
     const mono = monomialExpr(t.exps, ctx);
