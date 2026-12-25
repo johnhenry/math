@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { mapConcurrentAsync, pause, prefetchAsync } from "../src/index.ts";
 
 const instrumentedSource = <T>(items: T[], delay = 0) => {
-  const state = { closed: false, pulled: 0 };
+  // `whenClosed` rather than a pause: how long closing takes depends on the load of the machine (#197).
+  const { promise: whenClosed, resolve: onClosed } = Promise.withResolvers<void>();
+  const state = { closed: false, pulled: 0, whenClosed };
   const iterable = (async function* () {
     try {
       for (const item of items) {
@@ -13,6 +15,7 @@ const instrumentedSource = <T>(items: T[], delay = 0) => {
       }
     } finally {
       state.closed = true;
+      onClosed();
     }
   })();
   return { iterable, state };
@@ -105,7 +108,7 @@ test("mapConcurrentAsync propagates early consumer exit to the source", async ()
   })) {
     if (value === 2) break;
   }
-  await pause(30);
+  await state.whenClosed;
   assert.strictEqual(state.closed, true, "source must be closed via return()");
   assert.ok(state.pulled < 8, "source must not have been fully drained");
 });
@@ -127,7 +130,7 @@ test("mapConcurrentAsync propagates fn errors and closes the source", async () =
     })(),
     /boom/,
   );
-  await pause(30);
+  await state.whenClosed;
   assert.strictEqual(state.closed, true, "source must be closed after fn error");
 });
 
@@ -135,11 +138,10 @@ test("mapConcurrentAsync aborts promptly even while fn hangs", async () => {
   const { iterable, state } = instrumentedSource([1, 2, 3], 0);
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 30);
-  const start = Date.now();
   await assert.rejects(
     (async () => {
       for await (const _ of mapConcurrentAsync(
-        () => new Promise<never>(() => {}), // hangs forever
+        () => new Promise<never>(() => {}), // never settles, so the abort cannot have waited for it
         iterable,
         { concurrency: 2, signal: controller.signal },
       )) {
@@ -148,8 +150,7 @@ test("mapConcurrentAsync aborts promptly even while fn hangs", async () => {
     })(),
     (err: unknown) => err instanceof Error && err.name === "AbortError",
   );
-  assert.ok(Date.now() - start < 500, "abort must be prompt, not wait on fn");
-  await pause(20);
+  await state.whenClosed;
   assert.strictEqual(state.closed, true, "source must be closed on abort");
 });
 
@@ -194,7 +195,7 @@ test("prefetchAsync propagates early consumer exit to the source", async () => {
   for await (const value of prefetchAsync(2, iterable)) {
     if (value === 2) break;
   }
-  await pause(40);
+  await state.whenClosed;
   assert.strictEqual(state.closed, true, "source must be closed via return()");
   assert.ok(state.pulled < 8, "source must not have been fully drained");
 });
