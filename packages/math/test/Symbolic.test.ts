@@ -2590,3 +2590,20 @@ test("maxSteps: a spent budget does not leak into the next call, and a bad value
     assert.throws(() => Symbolic.simplify("x + x", { maxSteps }), RangeError, String(maxSteps));
   }
 });
+
+test("simplify keeps a form whose coefficients do not fit in a double (issue #206)", () => {
+  const cases: [string, number][] = [
+    ["((2*x)^1000)^1000", 0.5], // was Infinity*x^1000000
+    ["((x/2)^1000)^1000", 2], // was x^1000000/Infinity
+    ["((2*x)^1000)^2", 0.5], // was Infinity*x^2000
+    ["((2*x)^1000*y)^2 + y - y", 0.5],
+  ];
+  for (const [text, x] of cases) {
+    const simplified = Symbolic.simplify(text);
+    assert.doesNotMatch(Symbolic.toString(simplified), /Infinity|NaN/, text);
+    assert.equal(Symbolic.evaluate(simplified, { x, y: 1 }), 1, text);
+    assert.equal(Symbolic.evaluate(text, { x, y: 1 }), 1, text);
+  }
+  // a coefficient that fits is still multiplied out
+  assert.equal(Symbolic.toString(Symbolic.simplify("((2*x)^10)^10")), "1.2676506002282294e+30*x^100");
+});

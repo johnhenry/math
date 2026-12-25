@@ -4952,6 +4952,12 @@ function monomialExpr(exps: number[], ctx: RatCtx): Expr | null {
   return out;
 }
 
+/** A nonzero coefficient as a constant. One too large or too small for a double has none: keep the original form. */
+function finiteNum(value: number): Expr {
+  if (!Number.isFinite(value) || value === 0) throw new RatBail();
+  return num(value);
+}
+
 /** A polynomial as a descending-degree sum; fractional coefficients print as `p*m/q` (a constant as a float, unless exact). */
 function polyToTree(p: Poly, ctx: RatCtx): Expr {
   if (p.length === 0) return num(0);
@@ -4973,10 +4979,10 @@ function polyToTree(p: Poly, ctx: RatCtx): Expr {
       continue;
     }
     let body: Expr;
-    if (!mono) body = num(abs.toNumber());
+    if (!mono) body = finiteNum(abs.toNumber());
     else if (numer === 1n && abs.denominator === 1n) body = mono;
-    else if (abs.denominator === 1n) body = mul(num(Number(numer)), mono);
-    else body = div(numer === 1n ? mono : mul(num(Number(numer)), mono), num(Number(abs.denominator)));
+    else if (abs.denominator === 1n) body = mul(finiteNum(Number(numer)), mono);
+    else body = div(numer === 1n ? mono : mul(finiteNum(Number(numer)), mono), finiteNum(Number(abs.denominator)));
     if (!out) out = negative ? neg(body) : body;
     else out = negative ? sub(out, body) : add(out, body);
   }
