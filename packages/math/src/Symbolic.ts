@@ -4619,6 +4619,8 @@ type Poly = PolyTerm[]; // sorted by lex order descending, no zero coefficients,
 
 const MAX_POLY_TERMS = 400;
 const MAX_RATIONAL_POWER = 8;
+/** Hexadecimal digits of a coefficient. Nested powers multiply its length: ((2*x)^1000)^1000 has 250,000. */
+const MAX_COEFFICIENT_DIGITS = 1_000_000;
 
 class RatBail extends Error {}
 
@@ -4721,6 +4723,8 @@ function polyDivMod(a: Poly, b: Poly): { q: Poly; r: Poly } {
     }
     const qt: PolyTerm = { exps, c: t.c.divide(lead.c) };
     q.push(qt);
+    // polyNormalize() refuses such a quotient in the end, but x^40000/(x - 3) would fill the memory first.
+    if (q.length > MAX_POLY_TERMS) throw new RatBail();
     rem = polySub(rem, polyMul([qt], b));
   }
   return { q: polyNormalize(q), r: polyNormalize(r) };
@@ -4793,10 +4797,10 @@ function ratioPow(a: Ratio, n: number): Ratio {
   let result: Ratio;
   if (singleTerm) {
     // The coefficient gets k times as long, which nesting multiplies up: ((2*x)^1000)^1000 needs a million bits.
-    if (counting) {
-      for (const { c } of [a.n[0], a.d[0]]) {
-        tick(k * (c.numerator.toString(16).length + c.denominator.toString(16).length));
-      }
+    for (const { c } of [a.n[0], a.d[0]]) {
+      const digits = k * (c.numerator.toString(16).length + c.denominator.toString(16).length);
+      if (digits > MAX_COEFFICIENT_DIGITS) throw new RatBail();
+      tick(digits);
     }
     const mono = (t: PolyTerm): PolyTerm => ({ exps: t.exps.map((e) => e * k), c: t.c.pow(k) });
     result = { n: [mono(a.n[0])], d: [mono(a.d[0])] };
