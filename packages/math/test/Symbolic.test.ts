@@ -2615,6 +2615,21 @@ test("fromLatex without implicitMultiplication refuses \\pi next to a name or nu
   assert.equal(Symbolic.toString(Symbolic.parse("a b")), "ab");
 });
 
+test("simplify gives up early on a division or a power that cannot give a shorter form (issue #214)", () => {
+  // each used to need over a hundred million steps, or all memory
+  for (const [text, want] of [
+    ["((1e100-1e200)+(x+3))/((x^200)^200)", "(-1e+200 + x)/(x^200)^200"],
+    ["(x+3)/((x^200)^200)", "(x + 3)/(x^200)^200"],
+    ["(((2*x)^1000)^1000)^1000", "(((2*x)^1000)^1000)^1000"],
+    ["x+((((2*x)^1000)^1000)^1000)^1000", "x + ((((2*x)^1000)^1000)^1000)^1000"], // was "Maximum BigInt size exceeded"
+  ]) {
+    assert.equal(Symbolic.toString(Symbolic.simplify(text, { maxSteps: 2_000_000 })), want, text);
+  }
+  // a quotient of up to 400 terms is still found
+  assert.equal(Symbolic.toString(Symbolic.simplify("(x^300-1)*(x-1)/(x-1)", { maxSteps: 2_000_000 })), "x^300 - 1");
+  assert.equal(Symbolic.toString(Symbolic.simplify("((2*x)^1000)^50/((2*x)^1000)^50")), "1");
+});
+
 test("simplify keeps a form whose coefficients do not fit in a double (issue #206)", () => {
   const cases: [string, number][] = [
     ["((2*x)^1000)^1000", 0.5], // was Infinity*x^1000000
