@@ -2684,6 +2684,40 @@ test("simplify keeps a form whose coefficients do not fit in a double (issue #20
   assert.equal(Symbolic.toString(Symbolic.simplify("((2*x)^10)^10")), "1.2676506002282294e+30*x^100");
 });
 
+test("simplify keeps constants apart when their product would lose digits (issue #221)", () => {
+  for (const [text, want] of [
+    ["(2/3)*(y*5e-324)", "0.6666666666666666*(5e-324*y)"], // was 5e-324*y, 50% too large
+    ["x*1e-160*(1.23456789e-160*x)", "x/1e+160*(x/8.10000007371e+159)"], // was 1.2347e-320*x^2
+    ["y*1e-320/3", "1e-320*y/3"],
+    ["1e-300*(5e-324*x)", "1e-300*(5e-324*x)"],
+    // a product that keeps all its digits is still combined
+    ["2*(5e-324*x)", "1e-323*x"],
+    ["2^-1000*x*2^-60", "8.095e-320*x"],
+    ["5e-324*x + 5e-324*x", "1e-323*x"],
+  ]) {
+    assert.equal(Symbolic.toString(Symbolic.simplify(text)), want, text);
+  }
+  const text = "x*1e-160*(1.23456789e-160*x)";
+  const simplified = Symbolic.evaluate(Symbolic.simplify(text), { x: 1e20 });
+  assert.ok(Math.abs(simplified / 1.23456789e-280 - 1) < 1e-14, String(simplified));
+});
+
+test("simplify does not put constants side by side whose product is 0 (issue #221)", () => {
+  const cases: [string, Record<string, number>][] = [
+    // was (x*y + 1e-310*z)/(1e-310*-1e-300), which divides by zero
+    ["((y/z)/((-1e-300)/z))*((x/1e-310) + (z/y))", { x: 1e-300, y: 1e-20, z: 3 }],
+    ["(((7/y)*(1e-160 + x))/((-z)/(1e200/x)))*(-((x/x)*(-1e-320)))", { x: 1e30, y: 2, z: 3 }],
+  ];
+  for (const [text, values] of cases) {
+    const want = Symbolic.evaluate(text, values);
+    assert.ok(Number.isFinite(want) && want !== 0, text);
+    for (const exact of [false, true]) {
+      const got = Symbolic.evaluate(Symbolic.simplify(text, { exact }), values);
+      assert.ok(Math.abs(got / want - 1) < 1e-3, `${text}: ${got} instead of ${want}`);
+    }
+  }
+});
+
 test("simplify does not combine constants to Infinity or 0 (issue #211)", () => {
   for (const [text, want] of [
     ["1e200*(1e200*x)", "1e+200*(1e+200*x)"], // was Infinity*x, as were the next four
