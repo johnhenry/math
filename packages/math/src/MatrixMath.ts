@@ -25,14 +25,6 @@ const identity = (n: number): number[][] =>
   Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
 const zeros = (m: number, n: number): number[][] => Array.from({ length: m }, () => new Array(n).fill(0));
 const transposeRaw = (a: number[][]): number[][] => a[0].map((_, j) => a.map((row) => row[j]));
-const matmul = (a: number[][], b: number[][]): number[][] => {
-  const m = a.length;
-  const n = b[0].length;
-  const k = b.length;
-  const out = zeros(m, n);
-  for (let i = 0; i < m; i++) for (let p = 0; p < k; p++) for (let j = 0; j < n; j++) out[i][j] += a[i][p] * b[p][j];
-  return out;
-};
 
 /**
  * Rounding level for the singularity test of {@link MatrixMath.solve}, `determinant` and `inverse`: a pivot no larger
@@ -111,9 +103,144 @@ function norm2(v: number[]): number {
     if (!(a <= max)) max = a; // also when `a` is NaN
   }
   if (max === 0 || !Number.isFinite(max)) return max;
+  const unit = max > 1e-140 && max < 1e140 ? 1 : max; // squares of ordinary numbers need no scaling
   let sum = 0;
-  for (const x of v) sum += (x / max) ** 2;
-  return max * Math.sqrt(sum);
+  for (const x of v) sum += (x / unit) ** 2;
+  return unit * Math.sqrt(sum);
+}
+
+/** The power of two just below `size`: dividing by it is exact, and keeps squares and products in range. */
+const powerOfTwoNear = (size: number): number =>
+  size > 0 && Number.isFinite(size) ? 2 ** Math.floor(Math.log2(size)) : 1;
+
+const MAX_SVD_SWEEPS = 60;
+
+/** The thin SVD by columns: `a = Σ values[k] · left[k] · right[k]ᵀ` with `min(m, n)` terms, `values` descending. */
+interface Singular {
+  values: number[];
+  /** Whether `values[k]` is no larger than its possible rounding error, so that it may as well be 0. */
+  negligible: boolean[];
+  /** Unit vectors on both sides. Where `negligible`, one side is still orthonormal and the other is zeros. */
+  left: number[][];
+  right: number[][];
+}
+
+/**
+ * One-sided Jacobi: rotate pairs of columns until all are orthogonal; their norms are then the singular values. It never
+ * forms `AᵀA`, so small singular values keep their digits, and scaling a column costs none. Needs `m >= n` and finite
+ * entries. `left` is zeros where `negligible`.
+ *
+ * The final column `k` is the combination `Σ right[k][i] · column i`, so it carries a rounding error of up to about
+ * `max(m, n) * EPSILON` times the sizes of those terms. That is the test for `negligible`, as in {@link eliminate}. Such a
+ * column has no direction left to make orthogonal, so it is not rotated again.
+ *
+ * The columns stay in place: every sweep must meet every pair, and exchanging columns halfway would skip some.
+ */
+function jacobiSvd(a: number[][]): Singular {
+  const m = a.length;
+  const n = a[0].length;
+  const scale = powerOfTwoNear(norm2(a.map(norm2)));
+  const w = transposeRaw(a).map((column) => column.map((x) => x / scale));
+  const v = identity(n);
+  const norms = w.map(norm2);
+  const sizes = [...norms];
+  const negligible = norms.map((size) => size === 0);
+  const tolerance = Math.sqrt(m) * ROUNDING;
+  /** Column `k` has changed. */
+  const update = (k: number) => {
+    let terms = 0;
+    for (let i = 0; i < n; i++) terms += Math.abs(v[k][i]) * sizes[i];
+    norms[k] = norm2(w[k]);
+    negligible[k] = norms[k] <= m * ROUNDING * terms;
+  };
+  const rotate = (x: number[], y: number[], c: number, s: number) => {
+    for (let i = 0; i < x.length; i++) {
+      const xi = x[i];
+      x[i] = c * xi - s * y[i];
+      y[i] = s * xi + c * y[i];
+    }
+  };
+  for (let sweep = 0, rotated = true; rotated && sweep < MAX_SVD_SWEEPS; sweep++) {
+    rotated = false;
+    for (let p = 0; p < n - 1; p++) {
+      for (let q = p + 1; q < n && !negligible[p]; q++) {
+        if (negligible[q]) continue;
+        const x = w[p];
+        const y = w[q];
+        const xUnit = norms[p] > 1e-140 ? 1 : norms[p]; // keep the products of a tiny column in range
+        const yUnit = norms[q] > 1e-140 ? 1 : norms[q];
+        let cosine = 0;
+        for (let i = 0; i < m; i++) cosine += (x[i] / xUnit) * (y[i] / yUnit);
+        cosine /= (norms[p] / xUnit) * (norms[q] / yUnit);
+        if (Math.abs(cosine) <= tolerance) continue;
+        rotated = true;
+        const ratio = norms[q] / norms[p];
+        const zeta = (ratio - 1 / ratio) / (2 * cosine);
+        const t = (zeta < 0 ? -1 : 1) / (Math.abs(zeta) + Math.hypot(1, zeta));
+        const c = 1 / Math.hypot(1, t);
+        rotate(x, y, c, c * t);
+        rotate(v[p], v[q], c, c * t);
+        update(p);
+        update(q);
+      }
+    }
+  }
+  const order = norms.map((_, k) => k).sort((p, q) => norms[q] - norms[p]);
+  return {
+    values: order.map((k) => norms[k] * scale),
+    negligible: order.map((k) => negligible[k]),
+    left: order.map((k) => w[k].map((x) => (negligible[k] ? 0 : x / norms[k]))),
+    right: order.map((k) => v[k]),
+  };
+}
+
+/** The thin SVD of a matrix of any shape. Everything is `NaN` when an entry is not finite. */
+function singular(a: number[][]): Singular {
+  const m = a.length;
+  const n = a[0].length;
+  if (!a.every((row) => row.every(Number.isFinite))) {
+    const k = Math.min(m, n);
+    const nan = (count: number, length: number) =>
+      Array.from({ length: count }, () => new Array(length).fill(Number.NaN));
+    return {
+      values: new Array(k).fill(Number.NaN),
+      negligible: new Array(k).fill(false),
+      left: nan(k, m),
+      right: nan(k, n),
+    };
+  }
+  if (m >= n) return jacobiSvd(a);
+  const flipped = jacobiSvd(transposeRaw(a));
+  return { ...flipped, left: flipped.right, right: flipped.left };
+}
+
+/** `count` unit vectors that complete the orthonormal `known` (vectors of length `n`) to a larger orthonormal set. */
+function completeBasis(known: number[][], n: number, count: number): number[][] {
+  const all = [...known];
+  // what is left of each unit vector e_i once the span of `all` is removed, squared
+  const left = new Array(n).fill(1);
+  const account = (u: number[]) => {
+    for (let i = 0; i < n; i++) left[i] -= u[i] * u[i];
+  };
+  known.forEach(account);
+  while (all.length < known.length + count) {
+    let best = 0;
+    for (let i = 1; i < n; i++) if (left[i] > left[best]) best = i;
+    const u: number[] = new Array(n).fill(0);
+    u[best] = 1;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const k of all) {
+        let dot = 0;
+        for (let i = 0; i < n; i++) dot += k[i] * u[i];
+        for (let i = 0; i < n; i++) u[i] -= dot * k[i];
+      }
+    }
+    const size = norm2(u);
+    for (let i = 0; i < n; i++) u[i] /= size;
+    all.push(u);
+    account(u);
+  }
+  return all.slice(known.length);
 }
 
 /**
@@ -153,8 +280,7 @@ function solveLeastSquares(a: number[][], b: number[]): number[] {
     const column = a.map((row) => row[j]);
     const size = norm2(column);
     if (size === 0) continue;
-    // Scaling by a power of two is exact, and keeps the products below in range.
-    const scale = Number.isFinite(size) ? 2 ** Math.floor(Math.log2(size)) : 1;
+    const scale = powerOfTwoNear(size);
     const scaled = column.map((x) => x / scale); // norm from 1 to 2
     const v = [...scaled];
     const along = project(v);
@@ -202,6 +328,11 @@ export function solveZeroingFree(a: number[][], rhs: number[]): Vector<number> {
     x[i] = Math.abs(Ur[i][i]) < EPS ? 0 : s / Ur[i][i];
   }
   return vec(x);
+}
+
+/** The number of nonzero rows of the RREF, by its fixed thresholds: what `Symbolic.solveSystem` calls singular. Internal. */
+export function rrefRank(a: number[][]): number {
+  return raw(MatrixMath.rref(a)).filter((row) => row.some((v) => Math.abs(v) > 1e-9)).length;
 }
 
 function requireSquare(a: number[][], what: string): void {
@@ -339,10 +470,14 @@ export class MatrixMath {
     return wrap(a);
   }
 
-  /** Rank of a matrix (number of nonzero rows in its RREF). */
+  /**
+   * Rank of a matrix: the number of singular values larger than their possible rounding error. The test does not depend
+   * on the scale of the matrix. It is 0 when an entry is not finite. ({@link MatrixMath.rref} and {@link MatrixMath.nullSpace} still use a fixed threshold,
+   * `1e-12`, and can disagree with it for a matrix of very small numbers or one that is nearly singular.)
+   */
   static rank(A: MatrixInput): number {
-    const r = raw(MatrixMath.rref(A));
-    return r.filter((row) => row.some((v) => Math.abs(v) > 1e-9)).length;
+    const { values, negligible } = singular(raw(A));
+    return values.filter((value, k) => value > 0 && !negligible[k]).length;
   }
 
   /** A basis for the null space (kernel) of `A`, as a matrix whose rows are basis vectors. */
@@ -413,19 +548,24 @@ export class MatrixMath {
 
   /**
    * Eigenvalues and orthonormal eigenvectors of a symmetric matrix via the
-   * cyclic Jacobi rotation algorithm. Values are returned in descending order.
+   * cyclic Jacobi rotation algorithm. Values are returned in descending order. The
+   * rotations stop when what is left off the diagonal is at rounding level relative to
+   * the matrix, so the result does not depend on its scale.
    */
   static eigenSymmetric(A: MatrixInput, maxSweeps = 100): EigenResult {
-    const a = raw(A);
-    const n = a.length;
+    const input = raw(A);
+    const n = input.length;
+    const scale = powerOfTwoNear(norm2(input.map(norm2)));
+    const a = input.map((row) => row.map((x) => x / scale));
+    const rounding = ROUNDING * norm2(a.map(norm2));
     const V = identity(n);
     for (let sweep = 0; sweep < maxSweeps; sweep++) {
       let off = 0;
       for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) off += a[p][q] * a[p][q];
-      if (off < EPS) break;
+      if (Math.sqrt(off) <= rounding) break;
       for (let p = 0; p < n; p++) {
         for (let q = p + 1; q < n; q++) {
-          if (Math.abs(a[p][q]) < EPS) continue;
+          if (Math.abs(a[p][q]) <= rounding / n) continue;
           const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
           const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
           const c = 1 / Math.sqrt(t * t + 1);
@@ -442,6 +582,8 @@ export class MatrixMath {
             a[p][i] = c * api - s * aqi;
             a[q][i] = s * api + c * aqi;
           }
+          a[p][q] = 0; // what the rotation was chosen for; computed, it is a rounding residue
+          a[q][p] = 0;
           for (let i = 0; i < n; i++) {
             const vip = V[i][p];
             const viq = V[i][q];
@@ -451,7 +593,7 @@ export class MatrixMath {
         }
       }
     }
-    const pairs = a.map((row, i) => ({ value: row[i], vec: V.map((r) => r[i]) }));
+    const pairs = a.map((row, i) => ({ value: row[i] * scale, vec: V.map((r) => r[i]) }));
     pairs.sort((x, y) => y.value - x.value);
     return {
       values: vec(pairs.map((p) => p.value)),
@@ -471,27 +613,33 @@ export class MatrixMath {
   }
 
   /**
-   * Singular value decomposition `A = U·Σ·Vᵀ` (via the eigendecomposition of
-   * `AᵀA`). Returns `U`, the singular values `S` (descending), and `V`.
+   * Singular value decomposition `A = U·Σ·Vᵀ` by one-sided Jacobi rotations. For an `m x n` matrix `U` is `m x n`, `S`
+   * holds `n` singular values (descending; those beyond `m` are 0) and `V` is `n x n` and orthogonal.
+   *
+   * Each value is right to about `EPSILON` times the largest one, so with a condition number up to `1e15` the smallest
+   * still has correct digits. One that is no larger than its own possible rounding error means "zero to working precision": it is
+   * returned as computed (`1e-17`, say), and its column of `U` is 0.
    */
   static svd(A: MatrixInput): SVDResult {
     const a = raw(A);
     const m = a.length;
     const n = a[0].length;
-    const at = transposeRaw(a);
-    const ata = matmul(at, a); // n×n
-    const { values, vectors } = MatrixMath.eigenSymmetric(ata);
-    const V = raw(vectors); // columns are eigenvectors of AᵀA
-    const sv = [...values].map((v) => Math.sqrt(Math.max(v, 0)));
-    // U columns: A·v_i / σ_i
-    const U = zeros(m, n);
-    for (let i = 0; i < n; i++) {
-      const vi = V.map((r) => r[i]);
-      const avi = a.map((row) => row.reduce((s, val, j) => s + val * vi[j], 0));
-      const sigma = sv[i];
-      for (let r = 0; r < m; r++) U[r][i] = sigma > EPS ? avi[r] / sigma : 0;
+    const { values, negligible, left, right } = singular(a);
+    const U = left.map((u, k) => (negligible[k] ? new Array(m).fill(0) : u));
+    const S = [...values];
+    let V = right;
+    if (m < n) {
+      // `n - m` more terms of value 0, and an orthonormal basis for what `right` lacks
+      const notFinite = Number.isNaN(values[0]);
+      while (S.length < n) {
+        S.push(notFinite ? Number.NaN : 0);
+        U.push(new Array(m).fill(notFinite ? Number.NaN : 0));
+      }
+      const known = right.filter((_, k) => !negligible[k]);
+      const extra = notFinite ? [] : completeBasis(known, n, n - known.length);
+      V = S.map((_, k) => (k < m && !negligible[k] ? right[k] : (extra.shift() ?? new Array(n).fill(Number.NaN))));
     }
-    return { U: wrap(U), S: vec(sv), V: wrap(V) };
+    return { U: wrap(transposeRaw(U)), S: vec(S), V: wrap(transposeRaw(V)) };
   }
 
   /**
@@ -507,18 +655,22 @@ export class MatrixMath {
     return vec(solveLeastSquares(raw(A), [...(b as Iterable<number>)]));
   }
 
-  /** The Moore-Penrose pseudo-inverse `A⁺` (via SVD). */
+  /**
+   * The Moore-Penrose pseudo-inverse `A⁺` (via SVD). Singular values that are zero to working precision, by the test of
+   * {@link MatrixMath.rank}, are left out.
+   */
   static pseudoInverse(A: MatrixInput): Mat {
-    const { U, S, V } = MatrixMath.svd(A);
-    const Ur = raw(U);
-    const Vr = raw(V);
-    const s = [...S];
-    const n = s.length;
-    // A⁺ = V · Σ⁺ · Uᵀ
-    const sInv = s.map((v) => (v > 1e-9 ? 1 / v : 0));
-    const sigmaPlus = zeros(n, n);
-    for (let i = 0; i < n; i++) sigmaPlus[i][i] = sInv[i];
-    return wrap(matmul(matmul(Vr, sigmaPlus), transposeRaw(Ur)));
+    const a = raw(A);
+    const { values, negligible, left, right } = singular(a);
+    const out = zeros(a[0].length, a.length);
+    values.forEach((value, k) => {
+      if (negligible[k]) return;
+      out.forEach((row, i) => {
+        const factor = right[k][i] / value;
+        for (let j = 0; j < row.length; j++) row[j] += factor * left[k][j];
+      });
+    });
+    return wrap(out);
   }
 
   /** The Frobenius norm (root of the sum of squared entries). */
@@ -531,10 +683,15 @@ export class MatrixMath {
     return Math.max(...MatrixMath.svd(A).S);
   }
 
-  /** The 2-norm condition number `σ_max / σ_min`. */
+  /**
+   * The 2-norm condition number `σ_max / σ_min`, over the first `min(m, n)` singular values. `Infinity` when `A` does not
+   * have full rank to working precision (see {@link MatrixMath.rank}), so for most matrices the largest finite answer is
+   * about `1e15`.
+   */
   static conditionNumber(A: MatrixInput): number {
-    const s = [...MatrixMath.svd(A).S];
-    const min = Math.min(...s);
-    return min < EPS ? Number.POSITIVE_INFINITY : Math.max(...s) / min;
+    const a = raw(A);
+    const count = Math.min(a.length, a[0].length);
+    const { values, negligible } = singular(a);
+    return negligible.slice(0, count).includes(true) ? Number.POSITIVE_INFINITY : values[0] / values[count - 1];
   }
 }

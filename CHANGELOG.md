@@ -68,6 +68,12 @@ All of the above: #178.
   digits as needed (#190). Linearly dependent columns are still answered with 0 in the free components, not with the
   least-norm solution, but the free ones are now found relative to the scale of each column: always the columns that depend
   on the ones before them. A column of very small numbers (below about `1e-6`) used to get 0 and now gets its coefficient.
+- `@johnhenry/math`: `MatrixMath.svd` uses one-sided Jacobi rotations instead of the eigenvalues of `AᵀA`, so singular
+  values below `1e-8` of the largest are right too, and `rank`, `pseudoInverse` and `conditionNumber` are built on it (#191).
+  Results that change: `conditionNumber` of a singular matrix is always `Infinity` (it could be a finite number near `1e8`), of
+  an ill-conditioned one it goes up to about `1e15`, and of a matrix with more columns than rows it is no longer always `Infinity`;
+  `rank`, `pseudoInverse` and `eigenSymmetric` no longer depend on the scale of the matrix (a regular matrix of `1e-20`s had
+  rank 0 and pseudo-inverse 0). Singular and eigenvectors can come out with the opposite sign.
 - `@johnhenry/math`: real-mode `Symbolic.toGLSL` / `toWGSL` emit an integer power of a compound base as a call of a helper,
   `mx_powi`, instead of repeating the base text (#118). `(x + 1)^3` is now `mx_powi((x + 1.0), 3)`, so code that pastes
   `expression` must also paste `helpers`, which used to be always empty in real mode. Powers of a variable or a number are

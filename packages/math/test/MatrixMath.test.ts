@@ -522,3 +522,279 @@ test("#190 leastSquares takes hundreds of thousands of rows", () => {
     1e-9,
   );
 });
+
+// -- svd by one-sided Jacobi (issue #191) -----------------------------------------
+const hilbert8 = Array.from({ length: 8 }, (_, i) => Array.from({ length: 8 }, (_, j) => 1 / (i + j + 1)));
+// computed with 60 digits; numpy.linalg.svd agrees to about 1e-15 absolute
+const hilbert8Values = [
+  1.6959389969219494, 0.2981252113169307, 0.026212843578119052, 0.001467688117741847, 5.4369433697508964e-5,
+  1.2943320918741794e-6, 1.7988737460063012e-8, 1.1115389694888081e-10,
+];
+const times = (a: number[][], k: number) => a.map((row) => row.map((v) => v * k));
+const flip = (a: number[][]) => a[0].map((_, j) => a.map((row) => row[j]));
+const identityOf = (n: number) =>
+  Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+// rank 3: the last two columns are combinations of the first three
+const rank3 = [
+  [1, 0.5, -2],
+  [0.3, 4, 1],
+  [2, -1, 0.7],
+  [-1, 3, 0.1],
+  [5, 1, 1],
+  [0.2, 0.2, -3],
+].map(([a, b, c]) => [a, b, c, a / 3 - 2 * b, 0.7 * b + c / 7]);
+
+test("#191 svd gets the small singular values right, at any scale", () => {
+  for (const k of [1, 1e-20, 1e20, 1e-200, 1e200]) {
+    const values = [...MatrixMath.svd(times(hilbert8, k)).S];
+    values.forEach((v, i) => {
+      assert.ok(Math.abs(v / k - hilbert8Values[i]) < 1e-14, `sigma ${i} at ${k}: ${v / k}`);
+    });
+    closeRel(MatrixMath.conditionNumber(times(hilbert8, k)), 1.5257575e10, 1e-5);
+    assert.equal(MatrixMath.rank(times(hilbert8, k)), 8);
+  }
+  // Läuchli's matrix: singular values sqrt(3 + e^2), e, e
+  const e = 1e-9;
+  const S = [
+    ...MatrixMath.svd([
+      [1, 1, 1],
+      [e, 0, 0],
+      [0, e, 0],
+      [0, 0, e],
+    ]).S,
+  ];
+  closeRel(S[0], Math.sqrt(3), 1e-15);
+  closeRel(S[1], e, 1e-6);
+  closeRel(S[2], e, 1e-6);
+  // scaled columns cost no digits
+  const D = [
+    [1, 0],
+    [0, 1e-20],
+  ];
+  assert.deepEqual([...MatrixMath.svd(D).S], [1, 1e-20]);
+  closeRel(MatrixMath.conditionNumber(D), 1e20);
+  assert.equal(MatrixMath.rank(D), 2);
+});
+
+test("#191 svd: shapes, reconstruction and orthogonality for tall, wide, square and rank-deficient matrices", () => {
+  const tall = [
+    [1, 2],
+    [3, 4],
+    [5, 6.5],
+  ];
+  for (const [A, r] of [
+    [tall, 2],
+    [flip(tall), 2],
+    [hilbert8, 8],
+    [rank3, 3],
+    [flip(rank3), 3],
+    [identityOf(3), 3],
+    [[[0, 0, 0]], 0],
+    [[[0], [0]], 0],
+  ] as [number[][], number][]) {
+    for (const k of [1, 1e-20, 1e20]) {
+      const M = times(A, k);
+      const { U, S, V } = MatrixMath.svd(M);
+      const [u, s, v] = [rawM(U), [...S], rawM(V)];
+      const n = A[0].length;
+      assert.deepEqual([u.length, u[0].length, s.length, v.length, v[0].length], [A.length, n, n, n, n]);
+      s.forEach((value, i) => {
+        assert.ok(value >= 0 && (i === 0 || value <= s[i - 1]), "descending");
+      });
+      const back = matmul(
+        u.map((row) => row.map((x, i) => x * s[i])),
+        flip(v),
+      );
+      assert.ok(closeM(back, M, 1e-14 * k * 10), "U S V^T = A");
+      assert.ok(closeM(matmul(flip(v), v), identityOf(n), 1e-14), "V is orthogonal");
+      const expected = identityOf(n).map((row, i) => row.map((x) => (i < r ? x : 0)));
+      assert.ok(closeM(matmul(flip(u), u), expected, 1e-14), "U is orthonormal, with a 0 column past the rank");
+      assert.equal(MatrixMath.rank(M), r);
+    }
+  }
+});
+
+test("#191 pseudoInverse and conditionNumber of rank-deficient, wide and tiny matrices", () => {
+  for (const A of [rank3, flip(rank3)]) {
+    for (const k of [1, 1e-20, 1e20]) {
+      const M = times(A, k);
+      const P = rawM(MatrixMath.pseudoInverse(M));
+      assert.ok(closeM(times(matmul(matmul(M, P), M), 1 / k), A, 1e-13), "A P A = A");
+      const PA = matmul(P, M);
+      const AP = matmul(M, P);
+      assert.ok(closeM(PA, flip(PA), 1e-13) && closeM(AP, flip(AP), 1e-13), "P A and A P are symmetric");
+      assert.equal(MatrixMath.conditionNumber(M), Number.POSITIVE_INFINITY);
+    }
+  }
+  // full row rank: numpy.linalg.cond gives 5.0
+  const wide = [
+    [3, 4, 0],
+    [0, 0, 1],
+  ];
+  closeRel(MatrixMath.conditionNumber(wide), 5, 1e-14);
+  assert.equal(
+    MatrixMath.conditionNumber([
+      [1, 2],
+      [2, 4],
+    ]),
+    Number.POSITIVE_INFINITY,
+  );
+  // least norm, where leastSquares sets the free component to 0
+  const x = matmul(
+    rawM(
+      MatrixMath.pseudoInverse([
+        [1, 2],
+        [2, 4],
+        [3, 6],
+      ]),
+    ),
+    [[1], [2], [3]],
+  );
+  assert.ok(closeM(x, [[0.2], [0.4]], 1e-15));
+});
+
+test("#191 eigenSymmetric does not depend on the scale of the matrix", () => {
+  // eigenvalues 9, 2, -3
+  const A = [
+    [2, 0, 0],
+    [0, 3, 6],
+    [0, 6, 3],
+  ];
+  for (const k of [1, 1e-20, 1e20, 1e-200]) {
+    const { values, vectors } = MatrixMath.eigenSymmetric(times(A, k));
+    [9, 2, -3].forEach((want, i) => {
+      closeRel((values[i] as number) / k, want, 1e-14);
+    });
+    const V = rawM(vectors);
+    const AV = matmul(A, V);
+    assert.ok(
+      closeM(
+        AV,
+        V.map((row) => row.map((v, i) => (v * (values[i] as number)) / k)),
+        1e-13,
+      ),
+    );
+  }
+});
+
+/** Rank of an integer matrix by exact elimination (Bareiss, in bigints). */
+function exactRank(A: number[][]): number {
+  const a = A.map((row) => row.map(BigInt));
+  let rank = 0;
+  let previous = 1n;
+  for (let col = 0; col < a[0].length && rank < a.length; col++) {
+    const pivot = a.findIndex((row, i) => i >= rank && row[col] !== 0n);
+    if (pivot === -1) continue;
+    [a[rank], a[pivot]] = [a[pivot], a[rank]];
+    const top = a[rank];
+    for (let i = rank + 1; i < a.length; i++) a[i] = a[i].map((v, j) => (v * top[col] - a[i][col] * top[j]) / previous);
+    previous = top[col];
+    rank++;
+  }
+  return rank;
+}
+
+/** Everything that makes `U, S, V` the SVD of `A`, and `A⁺` its pseudo-inverse; it uses no other decomposition. */
+function checkSvd(A: number[][], rank: number): void {
+  const label = JSON.stringify(A);
+  const { U, S, V } = MatrixMath.svd(A);
+  const [u, s, v] = [rawM(U), [...S], rawM(V)];
+  const n = A[0].length;
+  const eps = 1e-12;
+  s.forEach((value, k) => {
+    assert.ok(value >= 0 && (k === 0 || value <= s[k - 1]), `descending: ${s} for ${label}`);
+  });
+  const us = u.map((row) => row.map((x, k) => x * s[k]));
+  assert.ok(closeM(matmul(us, flip(v)), A, eps), `U S V^T = A for ${label}`);
+  assert.ok(closeM(matmul(flip(v), v), identityOf(n), eps), `V is orthogonal for ${label}`);
+  const wantUU = identityOf(n).map((row, i) => row.map((x) => (i < rank ? x : 0)));
+  assert.ok(closeM(matmul(flip(u), u), wantUU, eps), `U is orthonormal up to the rank for ${label}`);
+  assert.equal(MatrixMath.rank(A), rank, `rank of ${label}`);
+  const P = rawM(MatrixMath.pseudoInverse(A));
+  const AP = matmul(A, P);
+  const PA = matmul(P, A);
+  assert.ok(closeM(matmul(AP, A), A, 1e-10) && closeM(matmul(PA, P), P, 1e-10), `pseudo-inverse of ${label}`);
+  assert.ok(closeM(AP, flip(AP), 1e-10) && closeM(PA, flip(PA), 1e-10), `pseudo-inverse of ${label}`);
+  const full = rank === Math.min(A.length, n);
+  assert.equal(MatrixMath.conditionNumber(A) < 1e12, full, `condition number of ${label}`);
+}
+
+test("#191 columns that change order by size do not hide a pair from the rotations", () => {
+  const A = [
+    [0, 0, 1],
+    [-1, 0, 0],
+    [0, 1, 1],
+  ];
+  const golden = (1 + Math.sqrt(5)) / 2;
+  [golden, 1, 1 / golden].forEach((want, k) => {
+    closeRel(MatrixMath.svd(A).S[k] as number, want, 1e-14);
+  });
+  const B = [
+    [1, 0, 0],
+    [0, 1, 2],
+    [0, 0, 0],
+  ];
+  assert.equal(MatrixMath.rank(B), 2);
+});
+
+test("#191 svd, rank and pseudoInverse of every 3x3 matrix of -1, 0 and 1", () => {
+  for (let code = 0; code < 3 ** 9; code++) {
+    const e = Array.from({ length: 9 }, (_, k) => (Math.floor(code / 3 ** k) % 3) - 1);
+    const A = [e.slice(0, 3), e.slice(3, 6), e.slice(6)];
+    checkSvd(A, exactRank(A));
+  }
+});
+
+test("#191 svd, rank and pseudoInverse of small and sparse integer matrices of other shapes", () => {
+  let state = 9;
+  const random = (k: number) => {
+    state = (state * 48271) % 2147483647;
+    return state % k;
+  };
+  for (const [m, n] of [
+    [4, 3],
+    [3, 4],
+    [4, 4],
+    [6, 4],
+    [2, 7],
+  ] as const) {
+    for (let trial = 0; trial < 1500; trial++) {
+      const sparse = trial % 2 === 0;
+      const A = Array.from({ length: m }, () =>
+        Array.from({ length: n }, () => (sparse && random(3) > 0 ? 0 : random(9) - 4)),
+      );
+      checkSvd(A, exactRank(A));
+    }
+  }
+});
+
+test("#191 large wide and rank-deficient matrices", { timeout: 60_000 }, () => {
+  // These took 10 to 20 seconds each when the null space was built, or its columns rotated, one rounding error at a time.
+  const wide = Array.from({ length: 2 }, (_, i) => Array.from({ length: 300 }, (_, j) => Math.sin(i * 300 + j * j)));
+  assert.equal(MatrixMath.rank(wide), 2);
+  const { U, S, V } = MatrixMath.svd(wide);
+  const us = rawM(U).map((row) => row.map((x, k) => x * (S[k] as number)));
+  assert.ok(closeM(matmul(us, flip(rawM(V))), wide, 1e-12));
+  assert.ok(closeM(matmul(flip(rawM(V)), rawM(V)), identityOf(300), 1e-13));
+  const make = (f: (i: number, j: number) => number) =>
+    Array.from({ length: 200 }, (_, i) => Array.from({ length: 200 }, (_, j) => f(i, j)));
+  assert.equal(MatrixMath.rank(make(() => 1)), 1);
+  assert.equal(MatrixMath.rank(make((i, j) => (i + 1) * Math.sin(j))), 1);
+  assert.equal(MatrixMath.rank(make((i, j) => i + j)), 2);
+});
+
+test("#191 an entry that is not finite makes the results NaN", () => {
+  for (const A of [
+    [
+      [1, Infinity],
+      [2, 3],
+    ],
+    [[Number.NaN, 1, 2]],
+    [[1], [Infinity]],
+  ]) {
+    assert.ok(rawM(MatrixMath.pseudoInverse(A)).flat().every(Number.isNaN));
+    assert.ok([...MatrixMath.svd(A).S].every(Number.isNaN));
+    assert.ok(Number.isNaN(MatrixMath.conditionNumber(A)));
+    assert.equal(MatrixMath.rank(A), 0);
+  }
+});
