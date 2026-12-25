@@ -40,6 +40,9 @@ export function compileExpression(expr: Expr | string, options: CompileOptions =
   };
 }
 
+/** Most cells `sampleImplicitRobust` keeps. With four corners each, their values still fit in one `Map` (2^24 entries). */
+const MAX_IMPLICIT_CELLS = 2 ** 22;
+
 export interface RobustImplicitOptions extends Budget, Cancellable {
   /** Halvings per side: the finest cells are the window divided by `2^depth`. 1 to 12, default 8 (256 cells per side). */
   depth?: number;
@@ -76,6 +79,10 @@ export interface RobustImplicitCurve extends ImplicitCurve {
  * arithmetic, of zero gives one too. Raise `depth` to tell them apart. When the budget runs out, the result is drawn
  * with the cells of the last halving that was finished. `maxCells` counts interval evaluations; up to four plain
  * evaluations per remaining cell come on top.
+ *
+ * @throws {RangeError} when more than 2^22 cells are left, which needs `depth` 12 and an expression that cannot be
+ *   bounded, or is zero, on more than a quarter of the window. For a function with no interval form (`tan`, ...) every
+ *   cell is left, so without a budget that is reported at once.
  */
 export function sampleImplicitRobust(
   expr: Expr | string,
@@ -115,16 +122,24 @@ export function sampleImplicitRobust(
     try {
       const { lo, hi } = Symbolic.evaluateInterval(tree, box);
       return Number.isNaN(lo) || Number.isNaN(hi) ? undefined : lo <= 0 && hi >= 0;
-    } catch {
+    } catch (error) {
+      if (/has no interval form/.test(String(error))) noIntervalForm = true;
       return undefined;
     }
   };
+  let noIntervalForm = false; // about the expression, not about the cell: then no cell is ever dropped
 
   interface Cell {
     i: number;
     j: number;
     bounded: boolean;
   }
+  const tooManyCells = (): RangeError =>
+    new RangeError(
+      `sampleImplicitRobust: depth ${depth} leaves too many cells for this expression, because interval arithmetic ` +
+        `cannot exclude a zero on a large part of the window. Use a smaller depth, or sampleImplicit.`,
+    );
+  const hasBudget = options.maxCells !== undefined || options.maxMillis !== undefined;
   const meter = new Meter(options, options);
   let cells: Cell[] = [{ i: 0, j: 0, bounded: false }];
   let level = 0;
@@ -143,6 +158,8 @@ export function sampleImplicitRobust(
         const zero = mayBeZero(ci, cj, n);
         if (zero !== false) next.push({ i: ci, j: cj, bounded: zero === true });
       }
+      if (next.length > MAX_IMPLICIT_CELLS) throw tooManyCells();
+      if (noIntervalForm && !hasBudget && 4 ** depth > MAX_IMPLICIT_CELLS) throw tooManyCells();
     }
     if (reason) break;
     cells = next;
