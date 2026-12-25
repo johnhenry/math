@@ -17,6 +17,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 - `@johnhenry/math`: `Symbolic.evaluateExact` throws for `pi` and `e`, and reads a constant that no small fraction converts
   back to as its shortest decimal (`1.234e-4` is `617/5000000`, was `11/89141`) (#107). For the old approximation, bind the
   constant yourself: `evaluateExact("2*p", { p: Rational.fromNumber(Math.PI) })`. `Rational.fromNumber` is unchanged.
+- `@johnhenry/math`: `Symbolic.fromLatex` without `implicitMultiplication` throws for `\pi` directly beside a name or number
+  (#207). `a\pi` used to be the variable `api`, and `\pi r` the variable `pir`. Write `a\cdot\pi`, or pass the option.
 
 ### Added
 
@@ -45,8 +47,6 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 - `@johnhenry/math`: a function name is no longer put together across white space or a LaTeX command (#195). With
   `implicitMultiplication`, `Symbolic.parse("a sin(x)")` is `a*sin(x)`, not `asin(x)`, and `p i` is `p*i`. Without it,
   `parse("a sin(x)")` and `fromLatex("a\sin(x)")` throw, as `x sin(x)` and `x\sin(x)` do; they used to give `asin(x)`.
-- `@johnhenry/math`: `Symbolic.fromLatex` without `implicitMultiplication` throws for `\pi` directly beside a name or number;
-  `a\pi` used to be the variable `api` (#207).
 - `@johnhenry/math`: `Symbolic.simplify("((2*x)^1000)^1000")` keeps the power; it returned `Infinity*x^1000000`, because
   the multiplied-out coefficient does not fit in a double (#206).
 - `@johnhenry/math`: `Symbolic.toString` and `toLatex` print a negative constant base in parentheses, `(-2)^x`, not `-2^x`,
