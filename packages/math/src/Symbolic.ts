@@ -4622,12 +4622,13 @@ const MAX_RATIONAL_POWER = 8;
 /** Hexadecimal digits of a coefficient. Nested powers multiply its length: ((2*x)^1000)^1000 has 250,000. */
 const MAX_COEFFICIENT_DIGITS = 1_000_000;
 /**
- * The same for a coefficient of a quotient, which every step of a long division can make longer. A result that fits in
- * a double has at most 256 digits; the ones on the way to a common divisor of degree 40 can have over 1,000.
+ * The same for the numerator or denominator of a coefficient in a quotient, which every step of a long division can make
+ * longer. A result that fits in a double has at most 256 digits; the ones on the way to a common divisor of two
+ * polynomials of degree 25 can have over 900.
  */
 const MAX_QUOTIENT_DIGITS = 2_000;
 
-const hexDigits = (c: Rational): number => c.numerator.toString(16).length + c.denominator.toString(16).length;
+const hexDigits = (n: bigint): number => n.toString(16).length;
 
 class RatBail extends Error {}
 
@@ -4729,7 +4730,7 @@ function polyDivMod(a: Poly, b: Poly): { q: Poly; r: Poly } {
       continue;
     }
     const qt: PolyTerm = { exps, c: t.c.divide(lead.c) };
-    if (hexDigits(qt.c) > MAX_QUOTIENT_DIGITS) throw new RatBail();
+    if (Math.max(hexDigits(qt.c.numerator), hexDigits(qt.c.denominator)) > MAX_QUOTIENT_DIGITS) throw new RatBail();
     q.push(qt);
     // polyNormalize() refuses such a quotient in the end, but x^40000/(x - 3) would fill the memory first.
     if (q.length > MAX_POLY_TERMS) throw new RatBail();
@@ -4809,7 +4810,7 @@ function ratioPow(a: Ratio, n: number): Ratio {
   if (singleTerm) {
     // The coefficient gets k times as long, which nesting multiplies up: ((2*x)^1000)^1000 needs a million bits.
     for (const { c } of [a.n[0], a.d[0]]) {
-      const digits = k * hexDigits(c);
+      const digits = k * (hexDigits(c.numerator) + hexDigits(c.denominator));
       if (digits > MAX_COEFFICIENT_DIGITS) throw new RatBail();
       tick(digits);
     }
