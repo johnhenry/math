@@ -119,7 +119,7 @@ All of these take plain functions, return typed arrays, and never draw spikes: a
 non-finite value is a **hole** (a gap row in curves, a skipped vertex in meshes,
 `NaN` in rasters). The grid and field samplers (`sampleSurface`, `sampleParametricSurface`,
 `sampleSpaceCurve`, `sampleVectorField3`, `sampleComplexRaster`, `findZerosAndPoles`, `sampleSlopeField`,
-`samplePhasePortrait` (field pass), `sampleImplicit`, `sampleContours`, `sampleGradient`) accept a
+`samplePhasePortrait` (field pass), `sampleImplicit`, `sampleImplicitRobust`, `sampleContours`, `sampleGradient`) accept a
 **budget** and the cancellation options of part 1 (`signal`, `isCancelled`, which throw
 `SampleCancelledError`). `conformalGrid`, the ODE integrators, and the series/Fourier samplers do not take a budget
 (they are bounded by their own `samplesPerLine`, `maxSteps`, `samples` arguments):
@@ -228,6 +228,14 @@ If the budget runs out inside an interval, that interval is left unrefined and t
 - `sampleImplicit(f(x, y), xDomain, yDomain, { grid, level })`: marching squares, saddle cells settled by the
   centre value. Segments come back as `Samples` rows: two endpoints then a `NaN` row per segment, so
   `runsOf` gives one run per segment. Cells with a non-finite corner are skipped.
+- `sampleImplicitRobust(expr, xDomain, yDomain, { depth, variables, params, ...budget })` (in `/expr`, needs an
+  `@johnhenry/math` that has `Symbolic.evaluateInterval`): `expr = 0` by quartering the window and dropping each piece
+  that interval arithmetic proves has no zero. It finds what the plain grid steps over: a feature thinner than a cell
+  keeps its cell, and a place where the expression may be zero without changing sign (`x^2 + y^2 = 0`,
+  `(x^2 + y^2 - 4)^2 = 0`) comes back in `dots`, separate from `segments`. A dot means "not excluded": raise `depth`
+  (default 8, up to 12) to tell a zero from a near miss. Pieces with a pole, or with a function that has no interval
+  form (`tan`, `atan2`, comparisons, ...), cannot be dropped; they are drawn as on a plain grid, get no dots, and are
+  counted in `unbounded`. When the budget runs out you get the whole window at the last halving that was finished.
 - `sampleContours(f, xDomain, yDomain, { grid, levels | count })`: one pass for all levels; default levels are
   spread strictly between the grid's least and greatest value.
 - `joinSegments(segments, tolerance?)`: chains those segments into long polylines by matching endpoints, returning
@@ -256,9 +264,9 @@ Every sampler computes in doubles. The output type depends on what the arrays ar
   `2*x`, or pass `compileExpression(src, { implicitMultiplication: true })`
   (needs `@johnhenry/math` 0.1.0+; multi-letter variable names such as `theta`
   then become products, use `x_1`).
-- **No interval-robust implicit mode.** `sampleImplicit` is a plain grid; thin features narrower
-  than a cell and isolated points can be missed (the quadtree/interval variant needs
-  `Symbolic.evaluateInterval`, johnhenry/math#108).
+- **`sampleImplicit` is a plain grid.** Features thinner than a cell and isolated points can be missed. For an
+  expression, `sampleImplicitRobust` finds them; for a JavaScript function there is no such mode, because it needs the
+  formula. Contours have no robust mode either: use `sampleImplicitRobust` with `expr - level`.
   `sampleImplicit` and `sampleContours` return unjoined segments; pass them to `joinSegments` for polylines.
 - **Meshes are uniform grids.** No adaptive refinement for surfaces (space curves have `adaptive: true`). Unless you
   pass `gradient` or `normal`, normals come from finite differences of the vertex grid (one-sided at holes and edges).
