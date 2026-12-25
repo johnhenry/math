@@ -2625,6 +2625,15 @@ test("simplify gives up early on a division or a power that cannot give a shorte
   ]) {
     assert.equal(Symbolic.toString(Symbolic.simplify(text, { maxSteps: 2_000_000 })), want, text);
   }
+  // coefficients of 8,000 bits, all with a common factor (issue #221)
+  for (const [text, want] of [
+    ["((2*x)^1000)^8*(x+1)/(((2*x)^1000)^8*(x+2))", "(x + 1)/(x + 2)"],
+    ["((2*x)^1000)^9*(x+1)/(((2*x)^1000)^9*(x^2-1))", "1/(x - 1)"],
+    ["((2*x)^1000)^9*(x+y)/(((2*x)^1000)^9*(x+2*y))", "(x + y)/(x + 2*y)"],
+    ["((2*x)^1000)^9*(3*x+3*y)/(((2*x)^1000)^9*(x+y))", "3"],
+  ]) {
+    assert.equal(Symbolic.toString(Symbolic.simplify(text, { maxSteps: 2_000_000 })), want, text);
+  }
   // a quotient of up to 400 terms is still found
   assert.equal(Symbolic.toString(Symbolic.simplify("(x^300-1)*(x-1)/(x-1)", { maxSteps: 2_000_000 })), "x^300 - 1");
   assert.equal(Symbolic.toString(Symbolic.simplify("((2*x)^1000)^50/((2*x)^1000)^50")), "1");

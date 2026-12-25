@@ -4945,6 +4945,10 @@ function ratioReduce(r: Ratio): Ratio {
     d = polyDivMonomial(d, m);
   }
   if (!polyIsConst(d)) {
+    // Divide with leading coefficients of 1: a long factor of all coefficients would reach MAX_QUOTIENT_DIGITS at once.
+    const factor = n[0].c.divide(d[0].c);
+    n = polyMonic(n);
+    d = polyMonic(d);
     const g = polyGcd(n, d);
     if (!polyIsConst(g)) {
       n = polyDivMod(n, g).q;
@@ -4963,6 +4967,7 @@ function ratioReduce(r: Ratio): Ratio {
         }
       }
     }
+    n = n.map((t) => ({ exps: t.exps, c: t.c.multiply(factor) }));
   }
   if (polyIsConst(d)) {
     const c = d[0].c;
