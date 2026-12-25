@@ -676,3 +676,125 @@ test("#191 eigenSymmetric does not depend on the scale of the matrix", () => {
     );
   }
 });
+
+/** Rank of an integer matrix by exact elimination (Bareiss, in bigints). */
+function exactRank(A: number[][]): number {
+  const a = A.map((row) => row.map(BigInt));
+  let rank = 0;
+  let previous = 1n;
+  for (let col = 0; col < a[0].length && rank < a.length; col++) {
+    const pivot = a.findIndex((row, i) => i >= rank && row[col] !== 0n);
+    if (pivot === -1) continue;
+    [a[rank], a[pivot]] = [a[pivot], a[rank]];
+    const top = a[rank];
+    for (let i = rank + 1; i < a.length; i++) a[i] = a[i].map((v, j) => (v * top[col] - a[i][col] * top[j]) / previous);
+    previous = top[col];
+    rank++;
+  }
+  return rank;
+}
+
+/** Everything that makes `U, S, V` the SVD of `A`, and `A⁺` its pseudo-inverse; it uses no other decomposition. */
+function checkSvd(A: number[][], rank: number): void {
+  const label = JSON.stringify(A);
+  const { U, S, V } = MatrixMath.svd(A);
+  const [u, s, v] = [rawM(U), [...S], rawM(V)];
+  const n = A[0].length;
+  const eps = 1e-12;
+  s.forEach((value, k) => {
+    assert.ok(value >= 0 && (k === 0 || value <= s[k - 1]), `descending: ${s} for ${label}`);
+  });
+  const us = u.map((row) => row.map((x, k) => x * s[k]));
+  assert.ok(closeM(matmul(us, flip(v)), A, eps), `U S V^T = A for ${label}`);
+  assert.ok(closeM(matmul(flip(v), v), identityOf(n), eps), `V is orthogonal for ${label}`);
+  const wantUU = identityOf(n).map((row, i) => row.map((x) => (i < rank ? x : 0)));
+  assert.ok(closeM(matmul(flip(u), u), wantUU, eps), `U is orthonormal up to the rank for ${label}`);
+  assert.equal(MatrixMath.rank(A), rank, `rank of ${label}`);
+  const P = rawM(MatrixMath.pseudoInverse(A));
+  const AP = matmul(A, P);
+  const PA = matmul(P, A);
+  assert.ok(closeM(matmul(AP, A), A, 1e-10) && closeM(matmul(PA, P), P, 1e-10), `pseudo-inverse of ${label}`);
+  assert.ok(closeM(AP, flip(AP), 1e-10) && closeM(PA, flip(PA), 1e-10), `pseudo-inverse of ${label}`);
+  const full = rank === Math.min(A.length, n);
+  assert.equal(MatrixMath.conditionNumber(A) < 1e12, full, `condition number of ${label}`);
+}
+
+test("#191 columns that change order by size do not hide a pair from the rotations", () => {
+  const A = [
+    [0, 0, 1],
+    [-1, 0, 0],
+    [0, 1, 1],
+  ];
+  const golden = (1 + Math.sqrt(5)) / 2;
+  [golden, 1, 1 / golden].forEach((want, k) => {
+    closeRel(MatrixMath.svd(A).S[k] as number, want, 1e-14);
+  });
+  const B = [
+    [1, 0, 0],
+    [0, 1, 2],
+    [0, 0, 0],
+  ];
+  assert.equal(MatrixMath.rank(B), 2);
+});
+
+test("#191 svd, rank and pseudoInverse of every 3x3 matrix of -1, 0 and 1", () => {
+  for (let code = 0; code < 3 ** 9; code++) {
+    const e = Array.from({ length: 9 }, (_, k) => (Math.floor(code / 3 ** k) % 3) - 1);
+    const A = [e.slice(0, 3), e.slice(3, 6), e.slice(6)];
+    checkSvd(A, exactRank(A));
+  }
+});
+
+test("#191 svd, rank and pseudoInverse of small and sparse integer matrices of other shapes", () => {
+  let state = 9;
+  const random = (k: number) => {
+    state = (state * 48271) % 2147483647;
+    return state % k;
+  };
+  for (const [m, n] of [
+    [4, 3],
+    [3, 4],
+    [4, 4],
+    [6, 4],
+    [2, 7],
+  ] as const) {
+    for (let trial = 0; trial < 1500; trial++) {
+      const sparse = trial % 2 === 0;
+      const A = Array.from({ length: m }, () =>
+        Array.from({ length: n }, () => (sparse && random(3) > 0 ? 0 : random(9) - 4)),
+      );
+      checkSvd(A, exactRank(A));
+    }
+  }
+});
+
+test("#191 large wide and rank-deficient matrices", { timeout: 60_000 }, () => {
+  // These took 10 to 20 seconds each when the null space was built, or its columns rotated, one rounding error at a time.
+  const wide = Array.from({ length: 2 }, (_, i) => Array.from({ length: 300 }, (_, j) => Math.sin(i * 300 + j * j)));
+  assert.equal(MatrixMath.rank(wide), 2);
+  const { U, S, V } = MatrixMath.svd(wide);
+  const us = rawM(U).map((row) => row.map((x, k) => x * (S[k] as number)));
+  assert.ok(closeM(matmul(us, flip(rawM(V))), wide, 1e-12));
+  assert.ok(closeM(matmul(flip(rawM(V)), rawM(V)), identityOf(300), 1e-13));
+  const make = (f: (i: number, j: number) => number) =>
+    Array.from({ length: 200 }, (_, i) => Array.from({ length: 200 }, (_, j) => f(i, j)));
+  assert.equal(MatrixMath.rank(make(() => 1)), 1);
+  assert.equal(MatrixMath.rank(make((i, j) => (i + 1) * Math.sin(j))), 1);
+  assert.equal(MatrixMath.rank(make((i, j) => i + j)), 2);
+});
+
+test("#191 an entry that is not finite makes the results NaN", () => {
+  for (const A of [
+    [
+      [1, Infinity],
+      [2, 3],
+    ],
+    [[Number.NaN, 1, 2]],
+    [[1], [Infinity]],
+  ]) {
+    assert.ok(rawM(MatrixMath.pseudoInverse(A)).flat().every(Number.isNaN));
+    assert.ok([...MatrixMath.svd(A).S].every(Number.isNaN));
+    assert.ok(Number.isNaN(MatrixMath.conditionNumber(A)));
+    assert.equal(MatrixMath.rank(A), 0);
+  }
+});

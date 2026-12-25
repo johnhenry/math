@@ -115,23 +115,26 @@ const powerOfTwoNear = (size: number): number =>
 
 const MAX_SVD_SWEEPS = 60;
 
-/** An SVD by columns: `a = Σ values[k] · left[k] · right[k]ᵀ`, `values` descending. */
+/** The thin SVD by columns: `a = Σ values[k] · left[k] · right[k]ᵀ` with `min(m, n)` terms, `values` descending. */
 interface Singular {
   values: number[];
   /** Whether `values[k]` is no larger than its possible rounding error, so that it may as well be 0. */
   negligible: boolean[];
-  /** Unit vectors, or zeros where `negligible`. */
+  /** Unit vectors on both sides. Where `negligible`, one side is still orthonormal and the other is zeros. */
   left: number[][];
-  /** Orthonormal. */
   right: number[][];
 }
 
 /**
  * One-sided Jacobi: rotate pairs of columns until all are orthogonal; their norms are then the singular values. It never
- * forms `AᵀA`, so small singular values keep their digits, and scaling a column costs none. Needs `m >= n`.
+ * forms `AᵀA`, so small singular values keep their digits, and scaling a column costs none. Needs `m >= n` and finite
+ * entries. `left` is zeros where `negligible`.
  *
  * The final column `k` is the combination `Σ right[k][i] · column i`, so it carries a rounding error of up to about
- * `max(m, n) * EPSILON` times the sizes of those terms. That is the test for `negligible`, as in {@link eliminate}.
+ * `max(m, n) * EPSILON` times the sizes of those terms. That is the test for `negligible`, as in {@link eliminate}. Such a
+ * column has no direction left to make orthogonal, so it is not rotated again.
+ *
+ * The columns stay in place: every sweep must meet every pair, and exchanging columns halfway would skip some.
  */
 function jacobiSvd(a: number[][]): Singular {
   const m = a.length;
@@ -141,10 +144,16 @@ function jacobiSvd(a: number[][]): Singular {
   const v = identity(n);
   const norms = w.map(norm2);
   const sizes = [...norms];
+  const negligible = norms.map((size) => size === 0);
   const tolerance = Math.sqrt(m) * ROUNDING;
-  const rotate = (rows: number[][], p: number, q: number, c: number, s: number) => {
-    const x = rows[p];
-    const y = rows[q];
+  /** Column `k` has changed. */
+  const update = (k: number) => {
+    let terms = 0;
+    for (let i = 0; i < n; i++) terms += Math.abs(v[k][i]) * sizes[i];
+    norms[k] = norm2(w[k]);
+    negligible[k] = norms[k] <= m * ROUNDING * terms;
+  };
+  const rotate = (x: number[], y: number[], c: number, s: number) => {
     for (let i = 0; i < x.length; i++) {
       const xi = x[i];
       x[i] = c * xi - s * y[i];
@@ -154,73 +163,84 @@ function jacobiSvd(a: number[][]): Singular {
   for (let sweep = 0, rotated = true; rotated && sweep < MAX_SVD_SWEEPS; sweep++) {
     rotated = false;
     for (let p = 0; p < n - 1; p++) {
-      for (let q = p + 1; q < n; q++) {
-        if (norms[q] > norms[p]) for (const list of [w, v, norms]) [list[p], list[q]] = [list[q], list[p]]; // larger first
-        if (norms[q] === 0) continue;
+      for (let q = p + 1; q < n && !negligible[p]; q++) {
+        if (negligible[q]) continue;
         const x = w[p];
         const y = w[q];
-        const unit = norms[q] > 1e-140 ? 1 : norms[q]; // keep the products of a tiny column in range
+        const xUnit = norms[p] > 1e-140 ? 1 : norms[p]; // keep the products of a tiny column in range
+        const yUnit = norms[q] > 1e-140 ? 1 : norms[q];
         let cosine = 0;
-        for (let i = 0; i < m; i++) cosine += x[i] * (y[i] / unit);
-        cosine /= norms[p] * (norms[q] / unit);
-        if (!(Math.abs(cosine) > tolerance)) continue;
+        for (let i = 0; i < m; i++) cosine += (x[i] / xUnit) * (y[i] / yUnit);
+        cosine /= (norms[p] / xUnit) * (norms[q] / yUnit);
+        if (Math.abs(cosine) <= tolerance) continue;
         rotated = true;
         const ratio = norms[q] / norms[p];
         const zeta = (ratio - 1 / ratio) / (2 * cosine);
         const t = (zeta < 0 ? -1 : 1) / (Math.abs(zeta) + Math.hypot(1, zeta));
         const c = 1 / Math.hypot(1, t);
-        rotate(w, p, q, c, c * t);
-        rotate(v, p, q, c, c * t);
-        norms[p] = norm2(w[p]);
-        norms[q] = norm2(w[q]);
+        rotate(x, y, c, c * t);
+        rotate(v[p], v[q], c, c * t);
+        update(p);
+        update(q);
       }
     }
   }
   const order = norms.map((_, k) => k).sort((p, q) => norms[q] - norms[p]);
-  const negligible = order.map((k) => {
-    const size = v[k].reduce((s, x, i) => s + Math.abs(x) * sizes[i], 0);
-    return norms[k] <= Math.max(m, n) * ROUNDING * size;
-  });
   return {
     values: order.map((k) => norms[k] * scale),
-    negligible,
-    left: order.map((k, i) => w[k].map((x) => (negligible[i] ? 0 : x / norms[k]))),
+    negligible: order.map((k) => negligible[k]),
+    left: order.map((k) => w[k].map((x) => (negligible[k] ? 0 : x / norms[k]))),
     right: order.map((k) => v[k]),
   };
 }
 
-/** The SVD with `n` values for an `m x n` matrix of any shape; the ones beyond `m` are 0. */
+/** The thin SVD of a matrix of any shape. Everything is `NaN` when an entry is not finite. */
 function singular(a: number[][]): Singular {
   const m = a.length;
   const n = a[0].length;
-  if (m >= n) return jacobiSvd(a);
-  const { values, negligible, left, right } = jacobiSvd(transposeRaw(a));
-  // `left` holds the right singular vectors of `a`, up to `m` of them: fill the rest of an orthonormal basis.
-  const known = left.filter((_, k) => !negligible[k]);
-  const extra: number[][] = [];
-  while (known.length + extra.length < n) {
-    let best: number[] = [];
-    let bestNorm = 0;
-    for (const unit of identity(n)) {
-      for (let pass = 0; pass < 2; pass++) {
-        for (const u of [...known, ...extra]) {
-          const dot = u.reduce((s, x, i) => s + x * unit[i], 0);
-          for (let i = 0; i < n; i++) unit[i] -= dot * u[i];
-        }
-      }
-      const size = norm2(unit);
-      if (size > bestNorm) [best, bestNorm] = [unit, size];
-    }
-    if (bestNorm === 0) break; // NaN in the input
-    extra.push(best.map((x) => x / bestNorm));
+  if (!a.every((row) => row.every(Number.isFinite))) {
+    const k = Math.min(m, n);
+    const nan = (count: number, length: number) =>
+      Array.from({ length: count }, () => new Array(length).fill(Number.NaN));
+    return {
+      values: new Array(k).fill(Number.NaN),
+      negligible: new Array(k).fill(false),
+      left: nan(k, m),
+      right: nan(k, n),
+    };
   }
-  const padded = Array.from({ length: n }, (_, k) => k);
-  return {
-    values: padded.map((k) => values[k] ?? 0),
-    negligible: padded.map((k) => negligible[k] ?? true),
-    left: padded.map((k) => (k < m && !negligible[k] ? right[k] : new Array(m).fill(0))),
-    right: padded.map((k) => (k < m && !negligible[k] ? left[k] : (extra.shift() ?? new Array(n).fill(Number.NaN)))),
+  if (m >= n) return jacobiSvd(a);
+  const flipped = jacobiSvd(transposeRaw(a));
+  return { ...flipped, left: flipped.right, right: flipped.left };
+}
+
+/** `count` unit vectors that complete the orthonormal `known` (vectors of length `n`) to a larger orthonormal set. */
+function completeBasis(known: number[][], n: number, count: number): number[][] {
+  const all = [...known];
+  // what is left of each unit vector e_i once the span of `all` is removed, squared
+  const left = new Array(n).fill(1);
+  const account = (u: number[]) => {
+    for (let i = 0; i < n; i++) left[i] -= u[i] * u[i];
   };
+  known.forEach(account);
+  while (all.length < known.length + count) {
+    let best = 0;
+    for (let i = 1; i < n; i++) if (left[i] > left[best]) best = i;
+    const u: number[] = new Array(n).fill(0);
+    u[best] = 1;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const k of all) {
+        let dot = 0;
+        for (let i = 0; i < n; i++) dot += k[i] * u[i];
+        for (let i = 0; i < n; i++) u[i] -= dot * k[i];
+      }
+    }
+    const size = norm2(u);
+    for (let i = 0; i < n; i++) u[i] /= size;
+    all.push(u);
+    account(u);
+  }
+  return all.slice(known.length);
 }
 
 /**
@@ -452,11 +472,12 @@ export class MatrixMath {
 
   /**
    * Rank of a matrix: the number of singular values larger than their possible rounding error. The test does not depend
-   * on the scale of the matrix. ({@link MatrixMath.rref} and {@link MatrixMath.nullSpace} still use a fixed threshold,
+   * on the scale of the matrix. It is 0 when an entry is not finite. ({@link MatrixMath.rref} and {@link MatrixMath.nullSpace} still use a fixed threshold,
    * `1e-12`, and can disagree with it for a matrix of very small numbers or one that is nearly singular.)
    */
   static rank(A: MatrixInput): number {
-    return singular(raw(A)).negligible.filter((zero) => !zero).length;
+    const { values, negligible } = singular(raw(A));
+    return values.filter((value, k) => value > 0 && !negligible[k]).length;
   }
 
   /** A basis for the null space (kernel) of `A`, as a matrix whose rows are basis vectors. */
@@ -600,8 +621,25 @@ export class MatrixMath {
    * returned as computed (`1e-17`, say), and its column of `U` is 0.
    */
   static svd(A: MatrixInput): SVDResult {
-    const { values, left, right } = singular(raw(A));
-    return { U: wrap(transposeRaw(left)), S: vec(values), V: wrap(transposeRaw(right)) };
+    const a = raw(A);
+    const m = a.length;
+    const n = a[0].length;
+    const { values, negligible, left, right } = singular(a);
+    const U = left.map((u, k) => (negligible[k] ? new Array(m).fill(0) : u));
+    const S = [...values];
+    let V = right;
+    if (m < n) {
+      // `n - m` more terms of value 0, and an orthonormal basis for what `right` lacks
+      const notFinite = Number.isNaN(values[0]);
+      while (S.length < n) {
+        S.push(notFinite ? Number.NaN : 0);
+        U.push(new Array(m).fill(notFinite ? Number.NaN : 0));
+      }
+      const known = right.filter((_, k) => !negligible[k]);
+      const extra = notFinite ? [] : completeBasis(known, n, n - known.length);
+      V = S.map((_, k) => (k < m && !negligible[k] ? right[k] : (extra.shift() ?? new Array(n).fill(Number.NaN))));
+    }
+    return { U: wrap(transposeRaw(U)), S: vec(S), V: wrap(transposeRaw(V)) };
   }
 
   /**
