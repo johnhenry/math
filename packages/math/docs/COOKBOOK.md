@@ -96,8 +96,9 @@ const sym = [
 MatrixMath.eigenSymmetric(sym); // { values, vectors }, descending order
 
 MatrixMath.leastSquares(A, [1, 2, 3]); // by QR; a column that depends on the ones before it gets 0
-MatrixMath.svd(A); // { U, singularValues, V }
-MatrixMath.conditionNumber(A); // spectral norm ratio
+MatrixMath.svd(A); // { U, S, V }, S descending
+MatrixMath.rank(A); // => 3
+MatrixMath.conditionNumber(A); // largest over smallest singular value; Infinity when the rank is not full
 ```
 
 See [`test/MatrixMath.test.ts`](../test/MatrixMath.test.ts).

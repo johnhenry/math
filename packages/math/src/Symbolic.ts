@@ -6,7 +6,7 @@
  */
 import { FUNC_DERIVATIVE_RULES } from "./differentiation-rules.ts";
 import { enclosingDouble, Interval } from "./Interval.ts";
-import { MatrixMath, SingularMatrixError, solveZeroingFree } from "./MatrixMath.ts";
+import { MatrixMath, rrefRank, SingularMatrixError, solveZeroingFree } from "./MatrixMath.ts";
 import { Numerical } from "./Numerical.ts";
 import { fromDecimalString, Rational } from "./Rational.ts";
 import { compileShader, type ShaderOptions, type ShaderResult } from "./Shader.ts";
@@ -1113,7 +1113,7 @@ export class Symbolic {
       A.push(row.slice(0, variables.length));
       b.push(-(row[variables.length] as number)); // eq = A·v + c = 0  =>  A·v = -c
     });
-    const rank = MatrixMath.rank(A);
+    const rank = rrefRank(A);
     if (rank < variables.length) {
       throw new SingularSystemError(
         `solveSystem: the system is singular (rank ${rank} < ${variables.length} variables) and has no unique solution.`,
