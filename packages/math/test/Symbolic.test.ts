@@ -2591,6 +2591,30 @@ test("maxSteps: a spent budget does not leak into the next call, and a bad value
   }
 });
 
+test("fromLatex without implicitMultiplication refuses \\pi next to a name or number (issue #207)", () => {
+  for (const source of [
+    "a\\pi",
+    "a \\pi",
+    "\\pi a",
+    "\\pi\\, x",
+    "\\pi\\pi",
+    "\\pi 2",
+    "x_{1}\\pi",
+    "\\frac{a\\pi}{2}",
+    "2\\pi",
+  ]) {
+    assert.throws(() => latex(source), /implicitMultiplication/, source); // was the variable api, pia, pix, ...
+  }
+  assert.equal(latexIm("a\\pi"), latex("a\\cdot\\pi"));
+  assert.equal(latex("2\\cdot\\pi\\cdot x"), "2*3.141592653589793*x");
+  assert.equal(latex("x^\\pi"), "x^3.141592653589793");
+  assert.equal(latex("\\pi+a"), "3.141592653589793 + a");
+  assert.equal(latex("\\pi\\le a"), Symbolic.toString(Symbolic.parse("pi<=a")));
+  // a subscript belongs to the name, and plain text is not affected
+  assert.equal(latex("\\pi_{1}"), "pi_1");
+  assert.equal(Symbolic.toString(Symbolic.parse("a b")), "ab");
+});
+
 test("simplify keeps a form whose coefficients do not fit in a double (issue #206)", () => {
   const cases: [string, number][] = [
     ["((2*x)^1000)^1000", 0.5], // was Infinity*x^1000000
