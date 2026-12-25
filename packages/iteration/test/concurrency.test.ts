@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { mapConcurrentAsync, pause, prefetchAsync } from "../src/index.ts";
 
 const instrumentedSource = <T>(items: T[], delay = 0) => {
-  const state = { closed: false, pulled: 0 };
+  // `whenClosed` rather than a pause: how long closing takes depends on the load of the machine (#197).
+  const { promise: whenClosed, resolve: onClosed } = Promise.withResolvers<void>();
+  const state = { closed: false, pulled: 0, whenClosed };
   const iterable = (async function* () {
     try {
       for (const item of items) {
@@ -13,6 +15,7 @@ const instrumentedSource = <T>(items: T[], delay = 0) => {
       }
     } finally {
       state.closed = true;
+      onClosed();
     }
   })();
   return { iterable, state };
@@ -36,19 +39,28 @@ test("mapConcurrentAsync (ordered) preserves input order", async () => {
 });
 
 test("mapConcurrentAsync (unordered) yields in completion order", async () => {
-  const delays = [60, 10, 30];
-  const out: number[] = [];
-  for await (const value of mapConcurrentAsync(
+  // Resolved by hand, not by timers: a stalled process can fire timers of different delays together (#197).
+  const tasks = [0, 1, 2].map(() => Promise.withResolvers<void>());
+  const completionOrder = [1, 2, 0];
+  const started: number[] = [];
+  const results = mapConcurrentAsync(
     async (i: number) => {
-      await pause(delays[i]!);
+      started.push(i);
+      await tasks[i]!.promise;
       return i;
     },
     [0, 1, 2],
     { concurrency: 3, ordered: false },
-  )) {
-    out.push(value);
+  );
+  const out: number[] = [];
+  for (const i of completionOrder) {
+    const next = results.next();
+    tasks[i]!.resolve(); // the only task that can finish now
+    out.push((await next).value as number);
   }
-  assert.deepStrictEqual(out, [1, 2, 0], "completion order: fastest first");
+  assert.deepStrictEqual(started, [0, 1, 2], "all three were in flight together");
+  assert.deepStrictEqual(out, completionOrder, "completion order: first finished first");
+  assert.strictEqual((await results.next()).done, true);
 });
 
 test("mapConcurrentAsync never exceeds the concurrency limit", async () => {
@@ -96,7 +108,7 @@ test("mapConcurrentAsync propagates early consumer exit to the source", async ()
   })) {
     if (value === 2) break;
   }
-  await pause(30);
+  await state.whenClosed;
   assert.strictEqual(state.closed, true, "source must be closed via return()");
   assert.ok(state.pulled < 8, "source must not have been fully drained");
 });
@@ -118,7 +130,7 @@ test("mapConcurrentAsync propagates fn errors and closes the source", async () =
     })(),
     /boom/,
   );
-  await pause(30);
+  await state.whenClosed;
   assert.strictEqual(state.closed, true, "source must be closed after fn error");
 });
 
@@ -126,11 +138,10 @@ test("mapConcurrentAsync aborts promptly even while fn hangs", async () => {
   const { iterable, state } = instrumentedSource([1, 2, 3], 0);
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 30);
-  const start = Date.now();
   await assert.rejects(
     (async () => {
       for await (const _ of mapConcurrentAsync(
-        () => new Promise<never>(() => {}), // hangs forever
+        () => new Promise<never>(() => {}), // never settles, so the abort cannot have waited for it
         iterable,
         { concurrency: 2, signal: controller.signal },
       )) {
@@ -139,8 +150,7 @@ test("mapConcurrentAsync aborts promptly even while fn hangs", async () => {
     })(),
     (err: unknown) => err instanceof Error && err.name === "AbortError",
   );
-  assert.ok(Date.now() - start < 500, "abort must be prompt, not wait on fn");
-  await pause(20);
+  await state.whenClosed;
   assert.strictEqual(state.closed, true, "source must be closed on abort");
 });
 
@@ -185,7 +195,7 @@ test("prefetchAsync propagates early consumer exit to the source", async () => {
   for await (const value of prefetchAsync(2, iterable)) {
     if (value === 2) break;
   }
-  await pause(40);
+  await state.whenClosed;
   assert.strictEqual(state.closed, true, "source must be closed via return()");
   assert.ok(state.pulled < 8, "source must not have been fully drained");
 });
