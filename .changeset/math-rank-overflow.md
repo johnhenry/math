@@ -1,0 +1,5 @@
+---
+"@johnhenry/math": patch
+---
+
+`MatrixMath.rank`, `conditionNumber` and `pseudoInverse` are right for a matrix whose norm is too large for a double. `[[1.7e308, 1.7e308], [1.7e308, -1.7e308]]` had rank 0 and has rank 2. `svd` gives `Infinity` for a singular value that is too large for a double.
