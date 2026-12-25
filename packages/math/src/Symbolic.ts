@@ -2189,7 +2189,9 @@ function flattenMonomial(e: Expr, exact: boolean): Term {
   if (e.type === "mul") {
     const l = flattenMonomial(e.left, exact);
     const r = flattenMonomial(e.right, exact);
-    return mergeFactors(coeffMul(l.coeff, r.coeff), [...l.factors, ...r.factors]);
+    const coeff = coeffMul(l.coeff, r.coeff);
+    if (coeffLost(coeff, l.coeff, r.coeff)) return atomTerm(mul(rebuildAdditive([l]), rebuildAdditive([r])), exact);
+    return mergeFactors(coeff, [...l.factors, ...r.factors]);
   }
   // A division by a nonzero constant is just a fractional coefficient --
   // extracting it here (rather than treating the whole div as an opaque
@@ -2199,7 +2201,9 @@ function flattenMonomial(e: Expr, exact: boolean): Term {
   const divisor = e.type === "div" ? coeffOf(e.right, exact) : null;
   if (e.type === "div" && divisor !== null && !coeffIsZero(divisor)) {
     const inner = flattenMonomial(e.left, exact);
-    return { coeff: coeffDiv(inner.coeff, divisor), factors: inner.factors };
+    const coeff = coeffDiv(inner.coeff, divisor);
+    if (coeffLost(coeff, inner.coeff, divisor)) return atomTerm(div(rebuildAdditive([inner]), e.right), exact);
+    return { coeff, factors: inner.factors };
   }
   const one: Coeff = exact ? Rational.One : 1;
   // a power with a constant exponent contributes a single (base, exp) factor;
@@ -2209,14 +2213,34 @@ function flattenMonomial(e: Expr, exact: boolean): Term {
     return mergeFactors(one, [{ base: collectLikeTerms(e.base, exact), exp: exponent }]);
   }
   // opaque atom (var, func, div with a non-constant denominator, or pow with a non-constant exponent)
-  return mergeFactors(one, [{ base: collectLikeTerms(e, exact), exp: one }]);
+  return atomTerm(collectLikeTerms(e, exact), exact);
+}
+
+function atomTerm(base: Expr, exact: boolean): Term {
+  const one: Coeff = exact ? Rational.One : 1;
+  return { coeff: one, factors: [{ base, exp: one }] };
+}
+
+/**
+ * Whether `a op b` was too large or too small for a double. `1e200*(1e200*x)` is `1e100` at `x = 1e-300`, so the two
+ * constants cannot become `Infinity`; such operands are not combined.
+ */
+function coeffLost(result: Coeff, a: Coeff, b: Coeff): boolean {
+  if (typeof result !== "number" || !Number.isFinite(coeffNumber(a)) || !Number.isFinite(coeffNumber(b))) return false;
+  return !Number.isFinite(result) || (result === 0 && !coeffIsZero(a) && !coeffIsZero(b));
+}
+
+/** The same for `a + b`, where 0 is the right answer for `a - a`. */
+function sumLost(sum: Coeff, a: Coeff, b: Coeff): boolean {
+  return !coeffIsZero(sum) && coeffLost(sum, a, b);
 }
 
 function mergeFactors(coeff: Coeff, factors: Factor[]): Term {
   const merged: Factor[] = [];
   for (const f of factors) {
     const existing = merged.find((m) => equal(m.base, f.base));
-    if (existing) existing.exp = coeffAdd(existing.exp, f.exp);
+    const exp = existing && coeffAdd(existing.exp, f.exp);
+    if (existing && exp !== undefined && !sumLost(exp, existing.exp, f.exp)) existing.exp = exp;
     else merged.push({ ...f });
   }
   return { coeff, factors: merged.filter((f) => !coeffIsZero(f.exp)) };
@@ -2224,18 +2248,20 @@ function mergeFactors(coeff: Coeff, factors: Factor[]): Term {
 
 function groupTerms(terms: Term[]): Term[] {
   const groups = new Map<string, Term>();
-  const order: string[] = [];
+  const order: Term[] = [];
   for (const t of terms) {
     const sorted = [...t.factors].sort((a, b) => render(a.base, 0).localeCompare(render(b.base, 0)));
     const key = sorted.map((f) => `${render(f.base, 0)}^${f.exp}`).join("*");
     const existing = groups.get(key);
-    if (existing) existing.coeff = coeffAdd(existing.coeff, t.coeff);
+    const coeff = existing && coeffAdd(existing.coeff, t.coeff);
+    if (existing && coeff !== undefined && !sumLost(coeff, existing.coeff, t.coeff)) existing.coeff = coeff;
     else {
-      groups.set(key, { coeff: t.coeff, factors: sorted });
-      order.push(key);
+      const term = { coeff: t.coeff, factors: sorted };
+      groups.set(key, term);
+      order.push(term);
     }
   }
-  return order.map((k) => groups.get(k) as Term).filter((t) => !coeffIsZero(t.coeff));
+  return order.filter((t) => !coeffIsZero(t.coeff));
 }
 
 function buildMonomial(factors: Factor[]): Expr | null {
