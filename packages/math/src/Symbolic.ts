@@ -1783,7 +1783,8 @@ function orUnfolded<T>(build: () => T, fallback: T): T {
 function simplifyCore(expr: Expr | string, exact = false): Expr {
   let e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
   for (let i = 0; i < 30; i++) {
-    const next = collectLikeTerms(simplifyOnce(e, exact), exact);
+    const once = simplifyOnce(e, exact);
+    const next = exact ? collectExactly(once) : collectLikeTerms(once, false);
     if (equal(next, e)) return next;
     e = next;
   }
@@ -2093,8 +2094,32 @@ interface Term {
   factors: Factor[];
 }
 
+/**
+ * What {@link collectLikeTerms} gave for each node of the expression that is collected in exact mode, else null. When
+ * the constants of a sum or product have no exact form together, its operands are collected on their own. What lies
+ * below them was collected once by then; without this, each level of nesting would double the work (issue #218).
+ */
+let collected: Map<Expr, Expr> | null = null;
+
+function collectExactly(e: Expr): Expr {
+  collected = new Map();
+  try {
+    return collectLikeTerms(e, true);
+  } finally {
+    collected = null;
+  }
+}
+
 function collectLikeTerms(e: Expr, exact: boolean): Expr {
   tick();
+  const known = collected?.get(e);
+  if (known) return known;
+  const result = collectNode(e, exact);
+  collected?.set(e, result);
+  return result;
+}
+
+function collectNode(e: Expr, exact: boolean): Expr {
   switch (e.type) {
     case "const":
     case "var":
@@ -2125,14 +2150,15 @@ function collectLikeTerms(e: Expr, exact: boolean): Expr {
     case "add":
     case "sub":
     case "mul": {
-      const terms: Term[] = [];
-      flattenAdditive(e, 1, terms, exact);
-      if (!exact) return rebuildAdditive(groupTerms(terms));
-      const unfolded =
-        e.type === "neg"
-          ? neg(collectLikeTerms(e.arg, exact))
-          : { ...e, left: collectLikeTerms(e.left, exact), right: collectLikeTerms(e.right, exact) };
-      return orUnfolded(() => rebuildAdditive(groupTerms(terms)), unfolded);
+      const build = (): Expr => {
+        const terms: Term[] = [];
+        flattenAdditive(e, 1, terms, exact);
+        return rebuildAdditive(groupTerms(terms));
+      };
+      const folded = exact ? orUnfolded(build, null) : build();
+      if (folded !== null) return folded;
+      if (e.type === "neg") return neg(collectLikeTerms(e.arg, exact));
+      return { ...e, left: collectLikeTerms(e.left, exact), right: collectLikeTerms(e.right, exact) };
     }
     case "cmp":
       return cmp(e.op, collectLikeTerms(e.left, exact), collectLikeTerms(e.right, exact));
