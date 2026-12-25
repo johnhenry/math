@@ -673,12 +673,19 @@ export class MatrixMath {
     const out = zeros(a[0].length, a.length);
     values.forEach((value, k) => {
       if (negligible[k]) return;
+      // Dividing by a power of two last keeps `1 / value` in range. That of the singular value itself may not fit.
+      const near = powerOfTwoNear(value);
+      const whole = near * scale;
+      const fits = whole !== 0 && Number.isFinite(whole);
       out.forEach((row, i) => {
-        const factor = right[k][i] / value;
-        for (let j = 0; j < row.length; j++) row[j] += factor * left[k][j];
+        const factor = right[k][i] / (value / near);
+        for (let j = 0; j < row.length; j++) {
+          const term = factor * left[k][j];
+          row[j] += fits ? term / whole : term / near / scale;
+        }
       });
     });
-    return wrap(out.map((row) => row.map((x) => x / scale)));
+    return wrap(out);
   }
 
   /** The Frobenius norm (root of the sum of squared entries). */

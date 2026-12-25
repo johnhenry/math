@@ -811,6 +811,21 @@ test("#210 a matrix whose norm is too large for a double", () => {
       1e-20,
     ),
   );
+  // the smallest singular value, divided by the largest, is below the range of a double with all its digits
+  for (const [large, small] of [
+    [1e200, 1e-120],
+    [1e160, 1e-160],
+  ]) {
+    const [[a, b], [c, d]] = rawM(
+      MatrixMath.pseudoInverse([
+        [large, 0],
+        [0, small],
+      ]),
+    );
+    assert.deepEqual([b, c], [0, 0]);
+    closeRel(a, 1 / large, 1e-15);
+    closeRel(d, 1 / small, 2e-4); // the division by the largest entry costs digits
+  }
   // the singular values are 2.4e308
   assert.deepEqual([...MatrixMath.svd(A).S], [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]);
   // the same at every scale that a double allows
