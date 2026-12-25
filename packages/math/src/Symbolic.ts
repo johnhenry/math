@@ -1110,6 +1110,7 @@ export class Symbolic {
    * commands (`\sin`, `\arcsin`, `\sinh`, `\operatorname{sech}`, ...), and the
    * two-argument `BinaryFuncName` commands (`\min`, `\max`, `\gcd`,
    * `\operatorname{atan2}`, `\operatorname{hypot}`, `\operatorname{lcm}`).
+   * `\pi` directly beside a name or number (`a\pi`) throws without `implicitMultiplication`: write `a\cdot\pi`.
    * Spacing commands (`\,`, `\;`, `\!`, `\quad`) are ignored. Single-token arguments as TeX
    * reads them (`\frac12`, `\frac1x`, `\sqrt2`) and a power on a function command
    * (`\sin^{2}(x)` is `sin(x)^2`) are accepted. An exponent of `-1` on a function command (`\sin^{-1}`) is
@@ -4414,6 +4415,13 @@ function transformLatex(s: string, opts: ParseOptions = {}): string {
         continue;
       }
       if (cmd === "\\pi") {
+        // As text, the constant would become part of the name beside it: `a\pi` would read as the variable `api`.
+        if (!implicit && (/[a-zA-Z0-9]\s*$/.test(out) || /^\s*(?:[a-zA-Z0-9]|\\pi(?![a-zA-Z]))/.test(s.slice(i)))) {
+          throw new Error(
+            `\\pi needs an operator between it and what is next to it, such as \\cdot, in LaTeX source: ${s} ` +
+              "(or pass { implicitMultiplication: true })",
+          );
+        }
         separate();
         out += "pi";
         continue;
