@@ -29,6 +29,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
   finds every rational root of a polynomial with rational coefficients up to degree 6. Defaults unchanged (#185).
 - `@johnhenry/math`: `Symbolic.parse(src, { functions: { f: { params: ["t"], body } } })` (and `fromLatex`) reads calls of your
   own functions, replacing `f(2)` by the body with 2 for `t`. New exported type `HostFunction` (#186).
+- `@johnhenry/math`: `Symbolic.simplify`, `differentiate`, `integrate` and `solve` take `{ maxSteps: n }` and throw the new
+  `StepLimitError` when the work exceeds it. The count is the same on every machine. No limit by default (#192).
 - `@johnhenry/math-sample`: `gradient` / `normal` options for exact mesh normals and `adaptive: true` for `sampleSpaceCurve` (#113);
   `repeated: "star" | "degenerate"` on classified fixed points (#120).
 

@@ -13,10 +13,13 @@ import {
   IntegrationSingularityError,
   NoClosedFormError,
   NonLinearSystemError,
+  NotIntegrableError,
   NotSeparableError,
   type ParseOptions,
   SeriesDivergesError,
   SingularSystemError,
+  StepLimitError,
+  type StepLimitOptions,
   Symbolic,
   SystemDidNotConvergeError,
   UndeclaredVariableError,
@@ -2512,4 +2515,78 @@ test("fromLatex with { functions }", () => {
   assert.throws(() => read("f\\frac12"), /Function f needs parentheses/);
   assert.throws(() => read("\\operatorname{foo}^{2}(x,3)"), /Function foo needs parentheses/);
   assert.throws(() => read("\\operatorname{bar}(x)"), /Unsupported LaTeX construct/);
+});
+
+// -- step budget (issue #192) -------------------------------------------------
+const tower = (n: number): string => Array(n).fill("x").join("^");
+
+test("maxSteps stops simplify, differentiate, integrate and solve with a StepLimitError (issue #192)", () => {
+  const sum = "x^3*sum(i, 1, 1000000000, i) - 1"; // evaluated by a loop
+  const runs: [string, (maxSteps: number) => unknown][] = [
+    ["integrate a power tower", (maxSteps) => Symbolic.integrate(tower(60), "x", { maxSteps })],
+    ["differentiate a power tower", (maxSteps) => Symbolic.differentiate(tower(60), "x", { maxSteps })],
+    ["simplify", (maxSteps) => Symbolic.simplify(`(${tower(60)})^2 + sin(${tower(60)})`, { maxSteps })],
+    ["simplify, exact", (maxSteps) => Symbolic.simplify(`(${tower(60)})^2`, { maxSteps, exact: true })],
+    [
+      "simplify, a coefficient of 100 million bits",
+      (n) => Symbolic.simplify("(((2*x)^1000)^1000)^100", { maxSteps: n }),
+    ],
+    ["solve, divisors of a large coefficient", (maxSteps) => Symbolic.solve("x^3 + x + 1000000007", "x", { maxSteps })],
+    ["solve, a long sum as a coefficient", (maxSteps) => Symbolic.solve(sum, "x", { maxSteps })],
+    ["integrate, a long sum in the integrand", (maxSteps) => Symbolic.integrate(`1/(${sum})`, "x", { maxSteps })],
+  ];
+  for (const [name, run] of runs) {
+    for (const maxSteps of [1, 500]) {
+      assert.throws(
+        () => run(maxSteps),
+        (e: unknown) => e instanceof StepLimitError && e.name === "StepLimitError" && e.maxSteps === maxSteps,
+        name,
+      );
+    }
+  }
+});
+
+test("maxSteps: the same input stops at the same count, and the result is the one without a limit (issue #192)", () => {
+  const cases: [string, (options?: StepLimitOptions) => unknown][] = [
+    ["simplify", (o) => Symbolic.simplify("(x+1)^2 - x^2 - 2*x + sin(x)/2", o)],
+    ["differentiate", (o) => Symbolic.differentiate("x^2*sin(x)/(1 + x)", "x", o)],
+    ["integrate", (o) => Symbolic.integrate("2*x*sin(x^2) + 1/(x^2 - 1)", "x", o)],
+    ["solve", (o) => Symbolic.solve("x^3 - 6*x^2 + 11*x - 6", "x", o)],
+  ];
+  for (const [name, run] of cases) {
+    const stops = (maxSteps: number): boolean => {
+      try {
+        assert.deepEqual(run({ maxSteps }), run(), name);
+        return false;
+      } catch (e) {
+        if (e instanceof StepLimitError) return true;
+        throw e;
+      }
+    };
+    // bisect for the exact number of steps
+    let lo = 0;
+    let hi = 1_000_000;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (stops(mid)) lo = mid;
+      else hi = mid;
+    }
+    assert.ok(hi < 100_000, `${name} takes ${hi} steps`);
+    for (let i = 0; i < 3; i++) {
+      assert.ok(stops(hi - 1), name);
+      assert.ok(!stops(hi), name);
+    }
+    assert.deepEqual(run({ maxSteps: Number.POSITIVE_INFINITY }), run());
+    assert.deepEqual(run({}), run());
+  }
+});
+
+test("maxSteps: a spent budget does not leak into the next call, and a bad value throws (issue #192)", () => {
+  assert.throws(() => Symbolic.integrate("sin(x)", "x", { maxSteps: 1 }), StepLimitError);
+  assert.equal(Symbolic.toString(Symbolic.integrate("cos(x)")), "sin(x)");
+  assert.throws(() => Symbolic.integrate("x^x", "x", { maxSteps: 100_000 }), NotIntegrableError);
+  assert.equal(Symbolic.toString(Symbolic.differentiate("sin(x)")), "cos(x)");
+  for (const maxSteps of [0, -1, 1.5, Number.NaN, "5" as unknown as number, null as unknown as number]) {
+    assert.throws(() => Symbolic.simplify("x + x", { maxSteps }), RangeError, String(maxSteps));
+  }
 });

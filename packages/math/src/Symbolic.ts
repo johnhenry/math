@@ -172,6 +172,36 @@ export const FUNCTION_NAMES: readonly string[] = [
 ];
 
 // -- constructors -----------------------------------------------------------
+// -- step budget --------------------------------------------------------------
+/** Whether the operation that is running has a budget. The engine is synchronous, so one counter is enough. */
+let counting = false;
+let stepsLeft = 0;
+let stepLimit = 0;
+
+/** Count `n` steps, and stop the running operation when its budget is spent. */
+function tick(n = 1): void {
+  if (!counting) return;
+  stepsLeft -= n;
+  if (stepsLeft < 0) throw new StepLimitError(stepLimit);
+}
+
+/** Run `operation` with the budget of `options`, or with none. */
+function withStepLimit<T>(options: StepLimitOptions | undefined, operation: () => T): T {
+  const maxSteps = options?.maxSteps;
+  if (maxSteps === undefined) return operation();
+  if (maxSteps !== Number.POSITIVE_INFINITY && !(Number.isSafeInteger(maxSteps) && maxSteps >= 1)) {
+    throw new RangeError(`maxSteps must be a positive integer or Infinity, got ${maxSteps}`);
+  }
+  counting = maxSteps !== Number.POSITIVE_INFINITY;
+  stepsLeft = maxSteps;
+  stepLimit = maxSteps;
+  try {
+    return operation();
+  } finally {
+    counting = false;
+  }
+}
+
 const num = (value: number): Expr => ({ type: "const", value });
 const v = (name: string): Expr => ({ type: "var", name });
 const add = (left: Expr, right: Expr): Expr => ({ type: "add", left, right });
@@ -205,6 +235,7 @@ const productExpr = (variable: string, from: Expr, to: Expr, body: Expr): Expr =
 
 const isConst = (e: Expr, value?: number): boolean => e.type === "const" && (value === undefined || e.value === value);
 const containsVar = (e: Expr, name: string): boolean => {
+  tick();
   switch (e.type) {
     case "const":
       return false;
@@ -231,6 +262,7 @@ const containsVar = (e: Expr, name: string): boolean => {
 
 /** Collects every distinct `var` node name referenced anywhere in `e`. */
 const collectFreeVars = (e: Expr, found: Set<string> = new Set()): Set<string> => {
+  tick();
   switch (e.type) {
     case "const":
       return found;
@@ -313,6 +345,19 @@ function applyAssumptions(e: Expr, assumptions: Record<string, Assumption>): Exp
   }
 
   return walk(e);
+}
+
+/**
+ * Thrown by {@link Symbolic.simplify}, {@link Symbolic.differentiate}, {@link Symbolic.integrate} and
+ * {@link Symbolic.solve} when the `maxSteps` they were given are spent. It says nothing about whether a result exists.
+ */
+export class StepLimitError extends Error {
+  readonly maxSteps: number;
+  constructor(maxSteps: number) {
+    super(`Stopped after ${maxSteps} steps (maxSteps).`);
+    this.name = "StepLimitError";
+    this.maxSteps = maxSteps;
+  }
 }
 
 export class NotIntegrableError extends Error {
@@ -541,6 +586,20 @@ export interface SimplifyOptions {
   exact?: boolean;
 }
 
+/** Options of {@link Symbolic.simplify}, {@link Symbolic.differentiate}, {@link Symbolic.integrate} and {@link Symbolic.solve}. */
+export interface StepLimitOptions {
+  /**
+   * Stop with a {@link StepLimitError} after this many steps: a positive integer, or `Infinity`. Default: no limit.
+   *
+   * A step is about one visit to one node of an expression, or one term of a polynomial, so the count depends on the
+   * input and the version of this package but not on the machine. It is not a time: the same input always stops at the
+   * same point, while a step takes from a few nanoseconds to around a microsecond. Counts can change between
+   * versions, so leave room. Reading the source text is not counted, nor is the depth of an expression limited: one nested thousands
+   * deep still overflows the stack with a `RangeError`.
+   */
+  maxSteps?: number;
+}
+
 export class Symbolic {
   /**
    * Parse an expression string such as `"sin(x^2) + 3*x"` into an AST.
@@ -552,9 +611,10 @@ export class Symbolic {
     return new Parser(input, options ?? {}).parse();
   }
 
-  static differentiate(expr: Expr | string, variable = "x"): Expr {
+  /** The simplified derivative of `expr`. `{ maxSteps }` bounds the work, see {@link StepLimitOptions}. */
+  static differentiate(expr: Expr | string, variable = "x", options?: StepLimitOptions): Expr {
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
-    return simplifyCore(diff(e, variable));
+    return withStepLimit(options, () => simplifyCore(diff(e, variable)));
   }
 
   /**
@@ -594,10 +654,13 @@ export class Symbolic {
    * - a decimal literal, `pi` and `e` are floats, and an operation on two constants of which one is a
    *   float gives a float, as by default (`0.5/3`, `pi/2`);
    * - an operation whose result needs an integer beyond `Number.MAX_SAFE_INTEGER` is left unfolded.
+   *
+   * `{ maxSteps }` bounds the work, see {@link StepLimitOptions}.
    */
-  static simplify(expr: Expr | string, options?: SimplifyOptions): Expr {
+  static simplify(expr: Expr | string, options?: SimplifyOptions & StepLimitOptions): Expr {
     const exact = options?.exact === true;
-    return normalizeRational(simplifyCore(expr, exact), exact);
+    const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
+    return withStepLimit(options, () => normalizeRational(simplifyCore(e, exact), exact));
   }
 
   /**
@@ -622,10 +685,13 @@ export class Symbolic {
     return simplifyCore(rewritten);
   }
 
-  /** Symbolic anti-derivative (elementary rules; throws {@link NotIntegrableError} otherwise). */
-  static integrate(expr: Expr | string, variable = "x"): Expr {
+  /**
+   * Symbolic anti-derivative (elementary rules; throws {@link NotIntegrableError} otherwise).
+   * `{ maxSteps }` bounds the work, see {@link StepLimitOptions}.
+   */
+  static integrate(expr: Expr | string, variable = "x", options?: StepLimitOptions): Expr {
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
-    return simplifyCore(integ(e, variable));
+    return withStepLimit(options, () => simplifyCore(integ(e, variable)));
   }
 
   /**
@@ -1071,14 +1137,18 @@ export class Symbolic {
    * @throws {InfiniteSolutionsError} if `expr` is identically zero (e.g.
    *   `solve("0")`) -- every real number is a solution, a different result
    *   shape from `[]` (which means "verified no real solution").
+   * @throws {StepLimitError} if `options.maxSteps` is given and spent, see {@link StepLimitOptions}. The search for
+   *   rational roots tries every divisor of the first and last coefficients, so large ones take many steps.
    */
-  static solve(expr: Expr | string, variable = "x"): Expr[] {
+  static solve(expr: Expr | string, variable = "x", options?: StepLimitOptions): Expr[] {
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
-    const coeffs = polynomialCoeffs(simplifyCore(e), variable, 6);
-    if (!coeffs) {
-      throw new Error(`solve: expression is not a polynomial in "${variable}" of degree ≤ 6.`);
-    }
-    return solvePolynomial(coeffs).map((r) => simplifyCore(r));
+    return withStepLimit(options, () => {
+      const coeffs = polynomialCoeffs(simplifyCore(e), variable, 6);
+      if (!coeffs) {
+        throw new Error(`solve: expression is not a polynomial in "${variable}" of degree ≤ 6.`);
+      }
+      return solvePolynomial(coeffs).map((r) => simplifyCore(r));
+    });
   }
 
   /**
@@ -1336,7 +1406,7 @@ export class Symbolic {
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
     if (Number.isFinite(to)) {
       if (from > to) return 0; // empty sum
-      const f = compileExpr(e);
+      const f = compileCounted(e);
       let total = 0;
       for (let k = from; k <= to; k++) total += f({ ...env, [variable]: k });
       return total;
@@ -1520,6 +1590,7 @@ function diffTraced(e: Expr, x: string, steps: DifferentiationStep[]): Expr {
 }
 
 function diff(e: Expr, x: string): Expr {
+  tick();
   switch (e.type) {
     case "const":
       return num(0);
@@ -1719,6 +1790,7 @@ function simplifyCore(expr: Expr | string, exact = false): Expr {
 }
 
 function simplifyOnce(e: Expr, exact: boolean): Expr {
+  tick();
   if (e.type === "const" || e.type === "var") return e;
   if (e.type === "neg") {
     const a = simplifyOnce(e.arg, exact);
@@ -1810,6 +1882,7 @@ function simplifyOnce(e: Expr, exact: boolean): Expr {
 }
 
 function equal(a: Expr, b: Expr): boolean {
+  tick();
   if (a.type !== b.type) return false;
   switch (a.type) {
     case "const":
@@ -2020,6 +2093,7 @@ interface Term {
 }
 
 function collectLikeTerms(e: Expr, exact: boolean): Expr {
+  tick();
   switch (e.type) {
     case "const":
     case "var":
@@ -2084,6 +2158,7 @@ function collectLikeTerms(e: Expr, exact: boolean): Expr {
 }
 
 function flattenAdditive(e: Expr, sign: 1 | -1, out: Term[], exact: boolean): void {
+  tick();
   if (e.type === "add") {
     flattenAdditive(e.left, sign, out, exact);
     flattenAdditive(e.right, sign, out, exact);
@@ -2103,6 +2178,7 @@ function flattenAdditive(e: Expr, sign: 1 | -1, out: Term[], exact: boolean): vo
 }
 
 function flattenMonomial(e: Expr, exact: boolean): Term {
+  tick();
   const constant = coeffOf(e, exact);
   if (constant !== null) return { coeff: constant, factors: [] };
   if (e.type === "neg") {
@@ -2217,6 +2293,7 @@ function rebuildAdditive(terms: Term[]): Expr {
 
 // -- integration (elementary) ----------------------------------------------
 function integRules(e: Expr, x: string): Expr {
+  tick();
   if (!containsVar(e, x)) return mul(e, v(x)); // ∫c dx = c·x
   switch (e.type) {
     case "var":
@@ -2369,6 +2446,7 @@ function integRules(e: Expr, x: string): Expr {
 
 /** Structural "does e contain target as an exact subtree" check, via {@link equal}. */
 function containsExpr(e: Expr, target: Expr): boolean {
+  tick();
   if (equal(e, target)) return true;
   switch (e.type) {
     case "const":
@@ -2401,6 +2479,7 @@ function containsExpr(e: Expr, target: Expr): boolean {
  * only replaces a *named variable*, not an arbitrary subtree.
  */
 function substExpr(e: Expr, target: Expr, replacement: Expr): Expr {
+  tick();
   if (equal(e, target)) return replacement;
   switch (e.type) {
     case "const":
@@ -2431,6 +2510,7 @@ function substExpr(e: Expr, target: Expr, replacement: Expr): Expr {
 
 /** Flatten a chain of `mul` nodes into its (unordered) list of factors. */
 function flattenFactors(e: Expr): Expr[] {
+  tick();
   if (e.type === "mul") return [...flattenFactors(e.left), ...flattenFactors(e.right)];
   return [e];
 }
@@ -2491,6 +2571,7 @@ function divideOutFactors(e: Expr, divisor: Expr): Expr | null {
 function collectSubstitutionCandidates(e: Expr, x: string): Expr[] {
   const found: Expr[] = [];
   const visit = (node: Expr) => {
+    tick();
     switch (node.type) {
       case "const":
       case "var":
@@ -3181,7 +3262,8 @@ function linearCoeffs(e: Expr, x: string): { a: number; b: number } | null {
     if (Math.abs(at2 - (2 * a + b)) > 1e-9) return null;
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
     return { a, b };
-  } catch {
+  } catch (err) {
+    if (err instanceof StepLimitError) throw err;
     return null;
   }
 }
@@ -3240,7 +3322,7 @@ function tryGeometricSeriesClosedForm(
  * convergence.
  */
 function sumSeriesNumeric(e: Expr, variable: string, from: number, env: Record<string, number>): number {
-  const f = compileExpr(e);
+  const f = compileCounted(e);
   const tolerance = 1e-12;
   const maxTerms = 200_000;
   let total = 0;
@@ -3331,7 +3413,8 @@ function quadraticCoeffs(e: Expr, x: string): { a: number; b: number; c: number 
     if (Math.abs(at2 - (4 * a + 2 * b + c)) > 1e-9) return null;
     if (![a, b, c].every(Number.isFinite)) return null;
     return { a, b, c };
-  } catch {
+  } catch (err) {
+    if (err instanceof StepLimitError) throw err;
     return null;
   }
 }
@@ -3369,6 +3452,7 @@ function ibpPolyTimesFunc(n: number, f: Expr, x: string): Expr {
 
 // -- evaluation -------------------------------------------------------------
 function evalExpr(e: Expr, env: Record<string, number>): number {
+  tick();
   switch (e.type) {
     case "const":
       return e.value;
@@ -3516,13 +3600,24 @@ function evalProduct(e: Extract<Expr, { type: "product" }>, env: Record<string, 
   if (!Number.isFinite(to)) throw new Error("product (Π): only finite upper bounds are supported.");
   const roundedTo = Math.round(to);
   if (from > roundedTo) return 1; // empty product
-  const f = compileExpr(e.body);
+  const f = compileCounted(e.body);
   let total = 1;
   for (let k = from; k <= roundedTo; k++) total *= f({ ...env, [e.variable]: k });
   return total;
 }
 
 // -- compilation --------------------------------------------------------------
+/** {@link compileExpr} for a loop inside a budgeted operation (a `sum` in an integrand): each call counts the nodes of `e`. */
+function compileCounted(e: Expr): (env: Record<string, number>) => number {
+  const f = compileExpr(e);
+  if (!counting) return f;
+  const cost = nodeCount(e);
+  return (env) => {
+    tick(cost);
+    return f(env);
+  };
+}
+
 const cotImpl = (x: number): number => 1 / Math.tan(x);
 const secImpl = (x: number): number => 1 / Math.cos(x);
 const cscImpl = (x: number): number => 1 / Math.sin(x);
@@ -3908,6 +4003,7 @@ function evalExprInterval(e: Expr, env: Record<string, Interval>): Interval {
 // -- rendering --------------------------------------------------------------
 const PREC: Record<string, number> = { add: 1, sub: 1, mul: 2, div: 2, neg: 3, pow: 4, cmp: 0 };
 function render(e: Expr, parentPrec: number): string {
+  tick();
   switch (e.type) {
     case "const":
       return wrapNegativeBase(`${e.value}`, e.value, parentPrec);
@@ -4552,6 +4648,7 @@ function expsKey(a: number[]): string {
 }
 
 function polyNormalize(terms: PolyTerm[]): Poly {
+  tick(terms.length);
   const byKey = new Map<string, PolyTerm>();
   for (const t of terms) {
     const k = expsKey(t.exps);
@@ -4576,6 +4673,7 @@ function polyMul(a: Poly, b: Poly): Poly {
   for (const x of a) {
     for (const y of b) {
       const n = Math.max(x.exps.length, y.exps.length);
+      tick(1 + n);
       const exps: number[] = [];
       for (let i = 0; i < n; i++) exps.push((x.exps[i] ?? 0) + (y.exps[i] ?? 0));
       out.push({ exps, c: x.c.multiply(y.c) });
@@ -4649,6 +4747,7 @@ function polyGcd(a: Poly, b: Poly): Poly {
 function monomialContent(p: Poly): number[] {
   if (p.length === 0) return [];
   const n = Math.max(...p.map((t) => t.exps.length));
+  tick(n * p.length);
   const out: number[] = [];
   for (let i = 0; i < n; i++) out.push(Math.min(...p.map((t) => t.exps[i] ?? 0)));
   return out;
@@ -4685,6 +4784,12 @@ function ratioPow(a: Ratio, n: number): Ratio {
   if (!singleTerm && k > MAX_RATIONAL_POWER) throw new RatBail();
   let result: Ratio;
   if (singleTerm) {
+    // The coefficient gets k times as long, which nesting multiplies up: ((2*x)^1000)^1000 needs a million bits.
+    if (counting) {
+      for (const { c } of [a.n[0], a.d[0]]) {
+        tick(k * (c.numerator.toString(16).length + c.denominator.toString(16).length));
+      }
+    }
     const mono = (t: PolyTerm): PolyTerm => ({ exps: t.exps.map((e) => e * k), c: t.c.pow(k) });
     result = { n: [mono(a.n[0])], d: [mono(a.d[0])] };
   } else {
@@ -4704,6 +4809,7 @@ function exactRational(value: number, exact: boolean): Rational | null {
 }
 
 function toRatio(e: Expr, ctx: RatCtx): Ratio {
+  tick();
   const atom = (x: Expr): Ratio => {
     const i = atomIndex(ctx, x);
     const exps: number[] = new Array(i + 1).fill(0);
@@ -4878,6 +4984,7 @@ function polyToTree(p: Poly, ctx: RatCtx): Expr {
 }
 
 function nodeCount(e: Expr): number {
+  tick();
   switch (e.type) {
     case "const":
     case "var":
@@ -4997,7 +5104,10 @@ function divisorsOf(n: number): number[] {
   const a = Math.round(Math.abs(n));
   if (a === 0) return [1];
   const result: number[] = [];
-  for (let i = 1; i <= a; i++) if (a % i === 0) result.push(i);
+  for (let i = 1; i <= a; i++) {
+    tick();
+    if (a % i === 0) result.push(i);
+  }
   return result;
 }
 
@@ -5013,6 +5123,7 @@ function findRationalRoot(coeffs: number[]): number | null {
   for (const p of pCands) {
     for (const q of qCands) {
       for (const sign of [1, -1]) {
+        tick();
         const candidate = (sign * p) / q;
         if (tried.has(candidate)) continue;
         tried.add(candidate);
