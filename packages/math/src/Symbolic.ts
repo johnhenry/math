@@ -173,12 +173,14 @@ export const FUNCTION_NAMES: readonly string[] = [
 
 // -- constructors -----------------------------------------------------------
 // -- step budget --------------------------------------------------------------
-/** Steps left in the operation that is running. The engine is synchronous, so one counter is enough. */
-let stepsLeft = Number.POSITIVE_INFINITY;
-let stepLimit = Number.POSITIVE_INFINITY;
+/** Whether the operation that is running has a budget. The engine is synchronous, so one counter is enough. */
+let counting = false;
+let stepsLeft = 0;
+let stepLimit = 0;
 
 /** Count `n` steps, and stop the running operation when its budget is spent. */
 function tick(n = 1): void {
+  if (!counting) return;
   stepsLeft -= n;
   if (stepsLeft < 0) throw new StepLimitError(stepLimit);
 }
@@ -190,13 +192,13 @@ function withStepLimit<T>(options: StepLimitOptions | undefined, operation: () =
   if (maxSteps !== Number.POSITIVE_INFINITY && !(Number.isSafeInteger(maxSteps) && maxSteps >= 1)) {
     throw new RangeError(`maxSteps must be a positive integer or Infinity, got ${maxSteps}`);
   }
+  counting = maxSteps !== Number.POSITIVE_INFINITY;
   stepsLeft = maxSteps;
   stepLimit = maxSteps;
   try {
     return operation();
   } finally {
-    stepsLeft = Number.POSITIVE_INFINITY;
-    stepLimit = Number.POSITIVE_INFINITY;
+    counting = false;
   }
 }
 
@@ -3607,7 +3609,7 @@ function evalProduct(e: Extract<Expr, { type: "product" }>, env: Record<string, 
 /** {@link compileExpr} for a loop inside a budgeted operation (a `sum` in an integrand): each call counts the nodes of `e`. */
 function compileCounted(e: Expr): (env: Record<string, number>) => number {
   const f = compileExpr(e);
-  if (stepsLeft === Number.POSITIVE_INFINITY) return f;
+  if (!counting) return f;
   const cost = nodeCount(e);
   return (env) => {
     tick(cost);
@@ -4779,7 +4781,7 @@ function ratioPow(a: Ratio, n: number): Ratio {
   let result: Ratio;
   if (singleTerm) {
     // The coefficient gets k times as long, which nesting multiplies up: ((2*x)^1000)^1000 needs a million bits.
-    if (Number.isFinite(stepsLeft)) {
+    if (counting) {
       for (const { c } of [a.n[0], a.d[0]]) {
         tick(k * (c.numerator.toString(16).length + c.denominator.toString(16).length));
       }
