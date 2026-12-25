@@ -1784,7 +1784,7 @@ function simplifyCore(expr: Expr | string, exact = false): Expr {
   let e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
   for (let i = 0; i < 30; i++) {
     const once = simplifyOnce(e, exact);
-    const next = exact ? collectExactly(once) : collectLikeTerms(once, false);
+    const next = collectOnce(once, exact);
     if (equal(next, e)) return next;
     e = next;
   }
@@ -2095,16 +2095,17 @@ interface Term {
 }
 
 /**
- * What {@link collectLikeTerms} gave for each node of the expression that is collected in exact mode, else null. When
- * the constants of a sum or product have no exact form together, its operands are collected on their own. What lies
- * below them was collected once by then; without this, each level of nesting would double the work (issue #218).
+ * What {@link collectLikeTerms} gave for each node of the expression that is collected, and those results themselves,
+ * which stay as they are. A node can be reached twice: `div` collects its numerator and then takes the result apart, and
+ * in exact mode the operands of a sum or product are collected on their own when its constants have no exact form
+ * together. Without this, each level of nesting would double the work (issues #218 and #222).
  */
 let collected: Map<Expr, Expr> | null = null;
 
-function collectExactly(e: Expr): Expr {
+function collectOnce(e: Expr, exact: boolean): Expr {
   collected = new Map();
   try {
-    return collectLikeTerms(e, true);
+    return collectLikeTerms(e, exact);
   } finally {
     collected = null;
   }
@@ -2116,6 +2117,7 @@ function collectLikeTerms(e: Expr, exact: boolean): Expr {
   if (known) return known;
   const result = collectNode(e, exact);
   collected?.set(e, result);
+  if (!collected?.has(result)) collected?.set(result, result);
   return result;
 }
 
