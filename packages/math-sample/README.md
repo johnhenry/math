@@ -251,7 +251,9 @@ If the budget runs out inside an interval, that interval is left unrefined and t
   `(x^2 + y^2 - 4)^2 = 0`) comes back in `dots`, separate from `segments`. A dot means "not excluded": raise `depth`
   (default 8, up to 12) to tell a zero from a near miss. Pieces with a pole, or with a function that has no interval
   form (`tan`, `atan2`, comparisons, ...), cannot be dropped; they are drawn as on a plain grid, get no dots, and are
-  counted in `unbounded`. When the budget runs out you get the whole window at the last halving that was finished.
+  counted in `unbounded`. `depth: 12` throws a `RangeError` (too many cells) when more than a quarter of the window
+  cannot be dropped, which is always so with `tan` and the like; there each step of `depth` also takes four times as
+  long. When the budget runs out you get the whole window at the last halving that was finished.
 - `sampleContours(f, xDomain, yDomain, { grid, levels | count })`: one pass for all levels; default levels are
   spread strictly between the grid's least and greatest value.
 - `joinSegments(segments, tolerance?)`: chains those segments into long polylines by matching endpoints, returning

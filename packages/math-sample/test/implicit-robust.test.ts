@@ -109,3 +109,17 @@ test("cancellation throws, and bad arguments are refused", () => {
   assert.throws(() => sampleImplicitRobust("x - y", even, even, { depth: 13 }), RangeError);
   assert.throws(() => sampleImplicitRobust("x - y", { min: 1, max: 1 }, even), RangeError);
 });
+
+test("a depth that would leave too many cells is refused early, with a clear error", () => {
+  // tan has no interval form, so all 4^12 cells would be left: more corner values than a Map can hold
+  assert.throws(() => sampleImplicitRobust("tan(x) - y", even, even, { depth: 12 }), {
+    name: "RangeError",
+    message: /depth 12 leaves too many cells.*sampleImplicit/,
+  });
+  // an ordinary curve is fine at that depth, and a budget still ends with a result
+  assert.ok(sampleImplicitRobust("x^2 + y^2 - 4", even, even, { depth: 12 }).progress.complete);
+  // so is one that oscillates so fast that a third of the cells is still there after 8 halvings: most go later
+  assert.ok(sampleImplicitRobust("sin(8*(x^2 + y^2))", even, even, { depth: 12 }).progress.complete);
+  const budget = { depth: 12, maxCells: 100_000 };
+  assert.equal(sampleImplicitRobust("0*x", even, even, budget).progress.reason, "cells");
+});
