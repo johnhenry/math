@@ -270,8 +270,8 @@ export interface CurveOptions extends Budget, Cancellable {
   maxDepth?: number;
 }
 
-/** The turn in radians from chord `a -> m` to chord `m -> b`; 0 when either has no length. */
-function turnAngle(a: readonly number[], m: readonly number[], b: readonly number[]): number {
+/** The turn in radians from chord `a -> m` to chord `m -> b`; 0 when either has no length. Internal. */
+export function turnAngle(a: readonly number[], m: readonly number[], b: readonly number[]): number {
   const [ux, uy, uz] = [0, 1, 2].map((c) => (m[c] as number) - (a[c] as number)) as [number, number, number];
   const [vx, vy, vz] = [0, 1, 2].map((c) => (b[c] as number) - (m[c] as number)) as [number, number, number];
   const cross = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);

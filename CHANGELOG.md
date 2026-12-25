@@ -27,15 +27,24 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 - `@johnhenry/math`: `Symbolic.expand(expr, { exact: true })` and `Symbolic.factor(expr, variable, { exact: true })` keep
   fractions of integers as fractions: `(x+1/2)^2` is `x^2 + x + 1/4` and `x^2-1/4` is `(x - 1/2)*(x + 1/2)`. Exact `factor`
   finds every rational root of a polynomial with rational coefficients up to degree 6. Defaults unchanged (#185).
+- `@johnhenry/math-sample/expr`: `sampleImplicitRobust(expr, xDomain, yDomain, { depth })` finds the isolated points and thin
+  curves of `expr = 0` that `sampleImplicit` steps over, with interval arithmetic (#114). Needs `Symbolic.evaluateInterval`.
 - `@johnhenry/math`: `Symbolic.parse(src, { functions: { f: { params: ["t"], body } } })` (and `fromLatex`) reads calls of your
   own functions, replacing `f(2)` by the body with 2 for `t`. New exported type `HostFunction` (#186).
+- `@johnhenry/math`: `Symbolic.simplify`, `differentiate`, `integrate` and `solve` take `{ maxSteps: n }` and throw the new
+  `StepLimitError` when the work exceeds it. The count is the same on every machine. No limit by default (#192).
 - `@johnhenry/math-sample`: `gradient` / `normal` options for exact mesh normals and `adaptive: true` for `sampleSpaceCurve` (#113);
   `repeated: "star" | "degenerate"` on classified fixed points (#120).
 
 ### Fixed
 
+- `@johnhenry/math-sample`: `sampleSurfaceAdaptive` samples `z = f(x, y)` with small triangles where the surface bends, as a new
+  `IndexedMesh` type without cracks between large and small cells (#113). `Mesh` is unchanged.
 - `@johnhenry/math`: `Symbolic.fromLatex` with `implicitMultiplication` reads `a\sin(x)` as `a*sin(x)`, not `asin(x)`; likewise
   for a letter before `\operatorname{sech}` and the like. `arc\sin(x)` is therefore a product too: write `\arcsin(x)` (#187).
+- `@johnhenry/math`: a function name is no longer put together across white space or a LaTeX command (#195). With
+  `implicitMultiplication`, `Symbolic.parse("a sin(x)")` is `a*sin(x)`, not `asin(x)`, and `p i` is `p*i`. Without it,
+  `parse("a sin(x)")` and `fromLatex("a\sin(x)")` throw, as `x sin(x)` and `x\sin(x)` do; they used to give `asin(x)`.
 - `@johnhenry/math`: `Symbolic.toString` and `toLatex` print a negative constant base in parentheses, `(-2)^x`, not `-2^x`,
   which means `-(2^x)`. `simplify` groups terms by that text and could cancel the two against each other (#188).
 - `@johnhenry/math`: `Symbolic.parse("toString(1)")`, or any other name from `Object.prototype`, throws like every unknown

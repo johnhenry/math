@@ -1,0 +1,5 @@
+---
+"@johnhenry/math": minor
+---
+
+`Symbolic.simplify`, `differentiate`, `integrate` and `solve` take an optional step budget, `{ maxSteps: n }`, and throw `StepLimitError` (new, exported) when it is spent. A step is about one visit to a node of an expression, so a given input always stops at the same point, on any machine. By default there is no limit and results are unchanged. New exported type: `StepLimitOptions`.

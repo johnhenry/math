@@ -26,6 +26,51 @@ function dims(g: number | [number, number] | undefined): [number, number] {
   return [nx, ny];
 }
 
+/**
+ * Marching squares in one cell: `s` holds the signed corner values and `cx`, `cy` the corners, counter-clockwise from
+ * the bottom left. Emits zero, one or two segments. Internal, shared with `sampleImplicitRobust`.
+ */
+export function cellSegments(
+  s: readonly number[],
+  cx: readonly number[],
+  cy: readonly number[],
+  push: (x1: number, y1: number, x2: number, y2: number) => void,
+): void {
+  // edge e joins corner e and corner e+1
+  const cross = (e: number): [number, number] | undefined => {
+    const a = s[e] as number;
+    const b = s[(e + 1) % 4] as number;
+    if (a < 0 === b < 0) return undefined; // a === 0 counts as >= 0 on the positive side
+    const t = a / (a - b);
+    const eb = (e + 1) % 4;
+    return [
+      (cx[e] as number) + t * ((cx[eb] as number) - (cx[e] as number)),
+      (cy[e] as number) + t * ((cy[eb] as number) - (cy[e] as number)),
+    ];
+  };
+  const pts = [0, 1, 2, 3].map(cross);
+  const idx = [0, 1, 2, 3].filter((e) => pts[e]);
+  const emit = (e: number, f: number) => {
+    const p = pts[e] as [number, number];
+    const q = pts[f] as [number, number];
+    push(p[0], p[1], q[0], q[1]);
+  };
+  if (idx.length === 2) emit(idx[0] as number, idx[1] as number);
+  else if (idx.length === 4) {
+    // saddle: the cell centre decides which corners are connected
+    const centre = ((s[0] as number) + (s[1] as number) + (s[2] as number) + (s[3] as number)) / 4;
+    const bottomLeftPositive = (s[0] as number) >= 0;
+    const joinsCorner0 = centre >= 0 === bottomLeftPositive; // centre agrees with corner 0: corners 0 and 2 are linked through the middle, so the curve cuts off corners 1 and 3
+    if (joinsCorner0) {
+      emit(0, 1);
+      emit(2, 3);
+    } else {
+      emit(3, 0);
+      emit(1, 2);
+    }
+  }
+}
+
 function marching(
   f: Fn2,
   xDomain: Domain,
@@ -64,39 +109,8 @@ function marching(
       const cy = [y0, y0, y0 + hy, y0 + hy];
       levels.forEach((level, li) => {
         const s = v.map((q) => q - level);
-        // edge e joins corner e and corner e+1
-        const cross = (e: number): [number, number] | undefined => {
-          const a = s[e] as number;
-          const b = s[(e + 1) % 4] as number;
-          if (a < 0 === b < 0) return undefined; // a === 0 counts as >= 0 on the positive side
-          const t = a / (a - b);
-          const ea = e;
-          const eb = (e + 1) % 4;
-          return [
-            (cx[ea] as number) + t * ((cx[eb] as number) - (cx[ea] as number)),
-            (cy[ea] as number) + t * ((cy[eb] as number) - (cy[ea] as number)),
-          ];
-        };
-        const pts: Array<[number, number] | undefined> = [0, 1, 2, 3].map(cross);
-        const idx = [0, 1, 2, 3].filter((e) => pts[e]);
         const out = segs[li] as number[];
-        const emit = (p: [number, number], q: [number, number]) => out.push(p[0], p[1], q[0], q[1]);
-        if (idx.length === 2)
-          emit(pts[idx[0] as number] as [number, number], pts[idx[1] as number] as [number, number]);
-        else if (idx.length === 4) {
-          // saddle: the cell centre decides which corners are connected
-          const centre = ((s[0] as number) + (s[1] as number) + (s[2] as number) + (s[3] as number)) / 4;
-          const p = pts as Array<[number, number]>;
-          const bottomLeftPositive = (s[0] as number) >= 0;
-          const joinsCorner0 = centre >= 0 === bottomLeftPositive; // centre agrees with corner 0: corners 0 and 2 are linked through the middle, so the curve cuts off corners 1 and 3
-          if (joinsCorner0) {
-            emit(p[0] as [number, number], p[1] as [number, number]);
-            emit(p[2] as [number, number], p[3] as [number, number]);
-          } else {
-            emit(p[3] as [number, number], p[0] as [number, number]);
-            emit(p[1] as [number, number], p[2] as [number, number]);
-          }
-        }
+        cellSegments(s, cx, cy, (x1, y1, x2, y2) => out.push(x1, y1, x2, y2));
       });
     }
     [prev, cur] = [cur, prev];
@@ -105,7 +119,8 @@ function marching(
   return { segs, progress: progress(done, ny, reason) };
 }
 
-function toSamples(flat: number[]): Samples {
+/** Internal: `[x1, y1, x2, y2, ...]` as {@link ImplicitCurve} rows. */
+export function toSamples(flat: number[]): Samples {
   const n = flat.length / 4;
   const x = new Float64Array(n === 0 ? 0 : n * 3 - 1);
   const y = new Float64Array(x.length);

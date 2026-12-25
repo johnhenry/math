@@ -157,6 +157,8 @@ export {
   SeriesDivergesError,
   type SimplifyOptions,
   SingularSystemError,
+  StepLimitError,
+  type StepLimitOptions,
   Symbolic,
   SystemDidNotConvergeError,
   UndeclaredVariableError,
