@@ -117,7 +117,7 @@ string and params, compile there, sample, and `postMessage` the arrays with
 
 All of these take plain functions, return typed arrays, and never draw spikes: a
 non-finite value is a **hole** (a gap row in curves, a skipped vertex in meshes,
-`NaN` in rasters). The grid and field samplers (`sampleSurface`, `sampleParametricSurface`,
+`NaN` in rasters). The grid and field samplers (`sampleSurface`, `sampleSurfaceAdaptive`, `sampleParametricSurface`,
 `sampleSpaceCurve`, `sampleVectorField3`, `sampleComplexRaster`, `findZerosAndPoles`, `sampleSlopeField`,
 `samplePhasePortrait` (field pass), `sampleImplicit`, `sampleImplicitRobust`, `sampleContours`, `sampleGradient`) accept a
 **budget** and the cancellation options of part 1 (`signal`, `isCancelled`, which throw
@@ -138,6 +138,7 @@ the time limit". The time limit is checked per row, so one row can overrun it.
 | Function | Returns |
 |---|---|
 | `sampleSurface(f(x, y), xDomain, yDomain, { columns, rows, zRange, gradient, ...budget })` | `Mesh` for `z = f(x, y)` |
+| `sampleSurfaceAdaptive(f(x, y), xDomain, yDomain, { maxAngle, maxDepth, columns, rows, zRange, gradient, ...budget })` | `IndexedMesh` for `z = f(x, y)`, small triangles where it bends |
 | `sampleParametricSurface(f(u, v) => [x, y, z], uDomain, vDomain, { columns, rows, normal, ...budget })` | `Mesh` |
 | `sampleSpaceCurve(f(t) => [x, y, z], tDomain, { samples, maxStep, adaptive, maxAngle, maxDepth, ...budget })` | `Curve3` |
 | `curve3Runs(curve)` | `[start, end)` row ranges of consecutive data |
@@ -164,6 +165,21 @@ With either option each vertex counts as two cells of `maxCells`.
 
 ```ts
 sampleSurface((x, y) => x * x + y * y, d, d, { columns: 9, rows: 9, gradient: (x, y) => [2 * x, 2 * y] });
+```
+
+**Adaptive surfaces.** `sampleSurfaceAdaptive` starts from a `columns` x `rows` grid (17 x 17) and splits a cell into four
+while the surface turns by more than `maxAngle` (radians, default 0.1) across it, up to `maxDepth` (default 4) times. The
+result has no grid behind it, so it is a type of its own: `IndexedMesh` is `{ positions: Float32Array, normals: Float32Array,
+indices: Uint32Array, vertexCount, bounds, progress }`, with no `columns`, `rows` or `valid`. Every vertex is finite and used.
+Large and small cells are stitched: every edge that is not on the border or on the rim of a hole belongs to exactly two
+triangles. Cells partly in a hole (or outside `zRange`) are split all the way, so rims are as fine as the mesh gets, but they
+still follow cell edges. Normals are averaged from the triangles around a vertex; pass `gradient` for exact ones.
+When the budget runs out you get a coarser mesh of the whole domain (`progress.rows` counts passes: the base grid, then
+one per halving). The angle is measured in data units and is not a bound on the height error: scale `f` first if you draw
+`z` stretched, lower `maxAngle` for steep surfaces, and raise `columns` and `rows` if a feature is narrower than half a base cell.
+
+```ts
+sampleSurfaceAdaptive((x, y) => Math.exp(-4 * (x * x + y * y)), d, d, { maxAngle: 0.05 });
 ```
 
 **Adaptive space curves.** `sampleSpaceCurve(f, t, { samples: 64, adaptive: true })` bisects an interval of the base grid
@@ -252,10 +268,10 @@ Every sampler computes in doubles. The output type depends on what the arrays ar
 
 | Output | Type |
 |---|---|
-| `Mesh` (`positions`, `normals`), `VectorField3` (`origins`, `vectors`, `magnitudes`), `ComplexRaster` (`re`, `im`, `abs`, `arg`): data for a GPU buffer or texture | `Float32Array` |
+| `Mesh` and `IndexedMesh` (`positions`, `normals`), `VectorField3` (`origins`, `vectors`, `magnitudes`), `ComplexRaster` (`re`, `im`, `abs`, `arg`): data for a GPU buffer or texture | `Float32Array` |
 | Everything else: `Samples` (1D curves, implicit curves, contours, partial sums, solution curves), `Curve3`, `ConformalLine`, `GradientField`, `SlopeField`, `Trajectory`, `PhasePortrait`, `NumericSeries`, `FourierCoefficients`, `taylorCoefficients` | `Float64Array` |
 
-`Mesh.indices` is a `Uint32Array` and `Mesh.valid` a `Uint8Array`. There is no option to change the type; convert with
+`indices` is a `Uint32Array` and `Mesh.valid` a `Uint8Array`. There is no option to change the type; convert with
 `Float32Array.from(curve.positions)`. Going the other way does not bring back the digits a `Float32Array` dropped.
 
 ## What it does not do (yet)
@@ -268,7 +284,8 @@ Every sampler computes in doubles. The output type depends on what the arrays ar
   expression, `sampleImplicitRobust` finds them; for a JavaScript function there is no such mode, because it needs the
   formula. Contours have no robust mode either: use `sampleImplicitRobust` with `expr - level`.
   `sampleImplicit` and `sampleContours` return unjoined segments; pass them to `joinSegments` for polylines.
-- **Meshes are uniform grids.** No adaptive refinement for surfaces (space curves have `adaptive: true`). Unless you
+- **`sampleSurface` and `sampleParametricSurface` are uniform grids.** `sampleSurfaceAdaptive` refines `z = f(x, y)`; there
+  is no adaptive version for parametric surfaces (space curves have `adaptive: true`). Unless you
   pass `gradient` or `normal`, normals come from finite differences of the vertex grid (one-sided at holes and edges).
 - **Budgets stop at row boundaries**, and the time limit is only checked there. The ODE integrators take
   `maxSteps`, not a budget.

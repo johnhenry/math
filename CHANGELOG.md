@@ -38,6 +38,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
 
 ### Fixed
 
+- `@johnhenry/math-sample`: `sampleSurfaceAdaptive` samples `z = f(x, y)` with small triangles where the surface bends, as a new
+  `IndexedMesh` type without cracks between large and small cells (#113). `Mesh` is unchanged.
 - `@johnhenry/math`: `Symbolic.fromLatex` with `implicitMultiplication` reads `a\sin(x)` as `a*sin(x)`, not `asin(x)`; likewise
   for a letter before `\operatorname{sech}` and the like. `arc\sin(x)` is therefore a product too: write `\arcsin(x)` (#187).
 - `@johnhenry/math`: a function name is no longer put together across white space or a LaTeX command (#195). With
