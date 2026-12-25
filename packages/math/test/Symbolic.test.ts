@@ -2209,6 +2209,36 @@ test("fromLatex with implicitMultiplication keeps a letter apart from the functi
   }
 });
 
+test("a function name is never joined across white space (issue #195)", () => {
+  assert.equal(Symbolic.toString(Symbolic.parse("a sin(x)", IM)), "a*sin(x)");
+  assert.equal(Symbolic.toString(Symbolic.parse("a\tsin (x)", IM)), "a*sin(x)");
+  assert.equal(Symbolic.toString(Symbolic.parse("a sin(x)", { ...IM, calls: "strict" })), "a*sin(x)");
+  assert.equal(Symbolic.toString(Symbolic.parse("a cos(x) sin(x)", IM)), "a*cos(x)*sin(x)");
+  assert.equal(Symbolic.toString(Symbolic.parse("p i", IM)), "p*i");
+  assert.equal(Symbolic.toString(Symbolic.parse("asin (x)", IM)), "asin(x)");
+  const functions = { af: { params: ["t"], body: Symbolic.parse("t^2") } };
+  assert.throws(() => Symbolic.parse("a f(x)", { functions }), /white space in "a f\("/);
+  // for every function and letter, with and without implicit multiplication
+  for (const name of FUNCTION_NAMES) {
+    for (const letter of "abcdfghijklmnopqrstuvwxyz") {
+      if (!FUNCTION_NAMES.includes(letter + name)) continue;
+      const args = ["atan2", "hypot"].includes(name) ? "x, y" : "x";
+      const source = `${letter} ${name}(${args})`;
+      assert.deepEqual(Symbolic.parse(source, IM), Symbolic.parse(`${letter}*${name}(${args})`), source);
+      assert.throws(() => Symbolic.parse(source), /white space/, source);
+    }
+  }
+});
+
+test("fromLatex without implicitMultiplication refuses a letter before a function (issue #195)", () => {
+  assert.throws(() => latex("a\\sin(x)"), /white space in "a sin\("/);
+  assert.throws(() => latex("x\\sin(x)"), /Unexpected token/);
+  assert.throws(() => latex("a\\operatorname{sech}(x)"), /white space/);
+  assert.throws(() => latex("\\frac{a\\tan(x)}{2}"), /white space/);
+  assert.equal(latex("a\\cdot\\sin(x)"), "a*sin(x)");
+  assert.equal(latex("\\arcsin(x)"), "asin(x)");
+});
+
 test("fromLatex with implicitMultiplication: a function name typed as letters still takes a braced argument", () => {
   assert.equal(latexIm("sin{x}"), "sin(x)");
   assert.equal(latexIm("sin\\frac{x}{2}"), "sin(x/2)");
