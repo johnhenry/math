@@ -2634,6 +2634,13 @@ test("simplify gives up early on a division or a power that cannot give a shorte
   ]) {
     assert.equal(Symbolic.toString(Symbolic.simplify(text, { maxSteps: 2_000_000 })), want, text);
   }
+  // far longer ones without one are left alone: dividing them took 20 seconds that were not counted as steps
+  const long = "(((3*x)^1000)^200*y+1)/(((7*x)^1000)^200*z+1)";
+  assert.throws(() => Symbolic.simplify(long, { maxSteps: 100_000 }), StepLimitError);
+  const start = process.cpuUsage().user;
+  assert.equal(Symbolic.toString(Symbolic.simplify(long)), long.replaceAll("+", " + "));
+  const seconds = (process.cpuUsage().user - start) / 1e6;
+  assert.ok(seconds < 5, `${seconds} s`);
   // a quotient of up to 400 terms is still found
   assert.equal(Symbolic.toString(Symbolic.simplify("(x^300-1)*(x-1)/(x-1)", { maxSteps: 2_000_000 })), "x^300 - 1");
   assert.equal(Symbolic.toString(Symbolic.simplify("((2*x)^1000)^50/((2*x)^1000)^50")), "1");

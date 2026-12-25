@@ -4654,6 +4654,9 @@ const MAX_COEFFICIENT_DIGITS = 1_000_000;
  */
 const MAX_QUOTIENT_DIGITS = 2_000;
 
+/** Of all coefficients together, up to which a quotient is scaled first. Dividing long integers takes quadratic time. */
+const MAX_SCALED_DIGITS = 10_000;
+
 const hexDigits = (n: bigint): number => n.toString(16).length;
 
 class RatBail extends Error {}
@@ -4946,9 +4949,14 @@ function ratioReduce(r: Ratio): Ratio {
   }
   if (!polyIsConst(d)) {
     // Divide with leading coefficients of 1: a long factor of all coefficients would reach MAX_QUOTIENT_DIGITS at once.
-    const factor = n[0].c.divide(d[0].c);
-    n = polyMonic(n);
-    d = polyMonic(d);
+    let factor = Rational.One;
+    const digits = [...n, ...d].reduce((s, { c }) => s + hexDigits(c.numerator) + hexDigits(c.denominator), 0);
+    if (digits <= MAX_SCALED_DIGITS) {
+      tick(Math.ceil(digits ** 2 / 400)); // so that a step stays below about a microsecond
+      factor = n[0].c.divide(d[0].c);
+      n = polyMonic(n);
+      d = polyMonic(d);
+    }
     const g = polyGcd(n, d);
     if (!polyIsConst(g)) {
       n = polyDivMod(n, g).q;
