@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mapConcurrentAsync, pause, prefetchAsync } from "../src/index.ts";
 
+// For tests that wait for an event: without the event they would never end, so they fail by name after this long. It is
+// no speed check, and far above what a loaded machine needs (#197).
+const HANG_GUARD = { timeout: 30_000 };
+
 const instrumentedSource = <T>(items: T[], delay = 0) => {
   // `whenClosed` rather than a pause: how long closing takes depends on the load of the machine (#197).
   const { promise: whenClosed, resolve: onClosed } = Promise.withResolvers<void>();
@@ -38,7 +42,7 @@ test("mapConcurrentAsync (ordered) preserves input order", async () => {
   assert.deepStrictEqual(out, [0, 10, 20, 30, 40], "input order must be preserved");
 });
 
-test("mapConcurrentAsync (unordered) yields in completion order", async () => {
+test("mapConcurrentAsync (unordered) yields in completion order", HANG_GUARD, async () => {
   // Resolved by hand, not by timers: a stalled process can fire timers of different delays together (#197).
   const tasks = [0, 1, 2].map(() => Promise.withResolvers<void>());
   const completionOrder = [1, 2, 0];
@@ -101,7 +105,7 @@ test("mapConcurrentAsync requires a valid concurrency", async () => {
   );
 });
 
-test("mapConcurrentAsync propagates early consumer exit to the source", async () => {
+test("mapConcurrentAsync propagates early consumer exit to the source", HANG_GUARD, async () => {
   const { iterable, state } = instrumentedSource([1, 2, 3, 4, 5, 6, 7, 8], 5);
   for await (const value of mapConcurrentAsync((x: number) => x, iterable, {
     concurrency: 2,
@@ -113,7 +117,7 @@ test("mapConcurrentAsync propagates early consumer exit to the source", async ()
   assert.ok(state.pulled < 8, "source must not have been fully drained");
 });
 
-test("mapConcurrentAsync propagates fn errors and closes the source", async () => {
+test("mapConcurrentAsync propagates fn errors and closes the source", HANG_GUARD, async () => {
   const { iterable, state } = instrumentedSource([1, 2, 3, 4, 5], 5);
   await assert.rejects(
     (async () => {
@@ -134,7 +138,7 @@ test("mapConcurrentAsync propagates fn errors and closes the source", async () =
   assert.strictEqual(state.closed, true, "source must be closed after fn error");
 });
 
-test("mapConcurrentAsync aborts promptly even while fn hangs", async () => {
+test("mapConcurrentAsync aborts promptly even while fn hangs", HANG_GUARD, async () => {
   const { iterable, state } = instrumentedSource([1, 2, 3], 0);
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 30);
@@ -190,7 +194,7 @@ test("prefetchAsync(0) degenerates to plain iteration", async () => {
   assert.deepStrictEqual(out, [1, 2, 3]);
 });
 
-test("prefetchAsync propagates early consumer exit to the source", async () => {
+test("prefetchAsync propagates early consumer exit to the source", HANG_GUARD, async () => {
   const { iterable, state } = instrumentedSource([1, 2, 3, 4, 5, 6, 7, 8], 5);
   for await (const value of prefetchAsync(2, iterable)) {
     if (value === 2) break;
