@@ -95,7 +95,7 @@ const sym = [
 ];
 MatrixMath.eigenSymmetric(sym); // { values, vectors }, descending order
 
-MatrixMath.leastSquares(A, [1, 2, 3]); // normal-equations fit
+MatrixMath.leastSquares(A, [1, 2, 3]); // by QR; a column that depends on the ones before it gets 0
 MatrixMath.svd(A); // { U, singularValues, V }
 MatrixMath.conditionNumber(A); // spectral norm ratio
 ```
