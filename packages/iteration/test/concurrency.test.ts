@@ -36,19 +36,28 @@ test("mapConcurrentAsync (ordered) preserves input order", async () => {
 });
 
 test("mapConcurrentAsync (unordered) yields in completion order", async () => {
-  const delays = [60, 10, 30];
-  const out: number[] = [];
-  for await (const value of mapConcurrentAsync(
+  // Resolved by hand, not by timers: a stalled process can fire timers of different delays together (#197).
+  const tasks = [0, 1, 2].map(() => Promise.withResolvers<void>());
+  const completionOrder = [1, 2, 0];
+  const started: number[] = [];
+  const results = mapConcurrentAsync(
     async (i: number) => {
-      await pause(delays[i]!);
+      started.push(i);
+      await tasks[i]!.promise;
       return i;
     },
     [0, 1, 2],
     { concurrency: 3, ordered: false },
-  )) {
-    out.push(value);
+  );
+  const out: number[] = [];
+  for (const i of completionOrder) {
+    const next = results.next();
+    tasks[i]!.resolve(); // the only task that can finish now
+    out.push((await next).value as number);
   }
-  assert.deepStrictEqual(out, [1, 2, 0], "completion order: fastest first");
+  assert.deepStrictEqual(started, [0, 1, 2], "all three were in flight together");
+  assert.deepStrictEqual(out, completionOrder, "completion order: first finished first");
+  assert.strictEqual((await results.next()).done, true);
 });
 
 test("mapConcurrentAsync never exceeds the concurrency limit", async () => {
