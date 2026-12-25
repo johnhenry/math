@@ -53,6 +53,8 @@ versions were reset to `0.0.0` when the packages moved under the `@johnhenry` sc
   which means `-(2^x)`. `simplify` groups terms by that text and could cancel the two against each other (#188).
 - `@johnhenry/math`: `Symbolic.simplify` gives up early on a large power instead of running out of memory, as it did for
   `((1e100-1e200)+(x+3))/((x^200)^200)` (#214).
+- `@johnhenry/math`: `Symbolic.simplify` also gives up when a long division makes the coefficients too long, as in
+  `(x^200)/(7^200-1e200*(x+1))`, which took a minute and a half (#217). Cancelling a common factor of a high degree is faster.
 - `@johnhenry/math`: `Symbolic.parse("toString(1)")`, or any other name from `Object.prototype`, throws like every unknown
   name instead of returning a malformed node (#186).
 - `@johnhenry/math`: the shader helper `mx_cpow` handles a zero base as `ComplexNumber.power` does: `0^0` is 1, `0^b` is 0

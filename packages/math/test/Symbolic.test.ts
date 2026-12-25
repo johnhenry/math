@@ -2630,6 +2630,27 @@ test("simplify gives up early on a division or a power that cannot give a shorte
   assert.equal(Symbolic.toString(Symbolic.simplify("((2*x)^1000)^50/((2*x)^1000)^50")), "1");
 });
 
+test("simplify gives up early when a long division makes the coefficients too long (issue #217)", () => {
+  const start = performance.now();
+  for (const [text, want] of [
+    ["(x^200)/(7^200-1e200*(x+1))", /^x\^200\//], // took 90 s
+    ["(x^390)/(3^200*x^2-1e300*x+7^90)", /^x\^390\//],
+    ["(x^399+x+1)/(1234567*x^3+7654321*x-1)", /^\(x\^399 \+ x \+ 1\)\//],
+  ] as const) {
+    assert.match(Symbolic.toString(Symbolic.simplify(text)), want);
+  }
+  assert.ok(performance.now() - start < 20_000, "they take about 2 s together");
+});
+
+test("simplify still finds a common factor of a high degree (issue #217)", () => {
+  // The coefficients on the way to the common factor are much longer than those of the result.
+  const factor = "(x^20 + 3*x^13 - 7*x^6 + 11*x - 5)";
+  const text = `(x^19 + 7*x^3 + 11)*${factor}/((x^18 - 5*x^7 + 13)*${factor})`;
+  const simplified = Symbolic.simplify(Symbolic.expand(text));
+  assert.equal(Symbolic.toString(simplified), "(x^19 + 7*x^3 + 11)/(x^18 - 5*x^7 + 13)");
+  assert.equal(Symbolic.toString(Symbolic.simplify("(x^300-7^300)/(x-7)*(x-7)")), "x^300 - 3.38385702007491e+253");
+});
+
 test("simplify keeps a form whose coefficients do not fit in a double (issue #206)", () => {
   const cases: [string, number][] = [
     ["((2*x)^1000)^1000", 0.5], // was Infinity*x^1000000

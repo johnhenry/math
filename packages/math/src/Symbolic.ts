@@ -4621,6 +4621,13 @@ const MAX_POLY_TERMS = 400;
 const MAX_RATIONAL_POWER = 8;
 /** Hexadecimal digits of a coefficient. Nested powers multiply its length: ((2*x)^1000)^1000 has 250,000. */
 const MAX_COEFFICIENT_DIGITS = 1_000_000;
+/**
+ * The same for a coefficient of a quotient, which every step of a long division can make longer. A result that fits in
+ * a double has at most 256 digits; the ones on the way to a common divisor of degree 40 can have over 1,000.
+ */
+const MAX_QUOTIENT_DIGITS = 2_000;
+
+const hexDigits = (c: Rational): number => c.numerator.toString(16).length + c.denominator.toString(16).length;
 
 class RatBail extends Error {}
 
@@ -4722,6 +4729,7 @@ function polyDivMod(a: Poly, b: Poly): { q: Poly; r: Poly } {
       continue;
     }
     const qt: PolyTerm = { exps, c: t.c.divide(lead.c) };
+    if (hexDigits(qt.c) > MAX_QUOTIENT_DIGITS) throw new RatBail();
     q.push(qt);
     // polyNormalize() refuses such a quotient in the end, but x^40000/(x - 3) would fill the memory first.
     if (q.length > MAX_POLY_TERMS) throw new RatBail();
@@ -4740,6 +4748,11 @@ function polyAtoms(...ps: Poly[]): Set<number> {
   return s;
 }
 
+function polyMonic(p: Poly): Poly {
+  const lead = p[0]?.c;
+  return lead ? p.map((t) => ({ exps: t.exps, c: t.c.divide(lead) })) : p;
+}
+
 /** Monic GCD of two polynomials in one atom (Euclid); 1 when several atoms are involved. */
 function polyGcd(a: Poly, b: Poly): Poly {
   if (polyAtoms(a, b).size > 1) return polyConst(Rational.One);
@@ -4748,11 +4761,9 @@ function polyGcd(a: Poly, b: Poly): Poly {
   while (y.length > 0) {
     const { r } = polyDivMod(x, y);
     x = y;
-    y = r;
+    y = polyMonic(r); // a factor left in a remainder would make the coefficients of every later one longer
   }
-  if (x.length === 0) return polyConst(Rational.One);
-  const lc = x[0].c;
-  return x.map((t) => ({ exps: t.exps, c: t.c.divide(lc) }));
+  return x.length === 0 ? polyConst(Rational.One) : polyMonic(x);
 }
 
 /** The largest monomial dividing every term (exponent-wise minimum). */
@@ -4798,7 +4809,7 @@ function ratioPow(a: Ratio, n: number): Ratio {
   if (singleTerm) {
     // The coefficient gets k times as long, which nesting multiplies up: ((2*x)^1000)^1000 needs a million bits.
     for (const { c } of [a.n[0], a.d[0]]) {
-      const digits = k * (c.numerator.toString(16).length + c.denominator.toString(16).length);
+      const digits = k * hexDigits(c);
       if (digits > MAX_COEFFICIENT_DIGITS) throw new RatBail();
       tick(digits);
     }
