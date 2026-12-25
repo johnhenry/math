@@ -2015,6 +2015,28 @@ test("simplify with { exact: true } leaves alone what has no exact result", () =
   assert.equal(exactText("9007199254740990/9007199254740991 < 9007199254740989/9007199254740990"), "0");
 });
 
+test("simplify with { exact: true } does not double its work with each level of nesting (issue #218)", () => {
+  const levels: [string, (inner: string) => string][] = [
+    ["constants without an exact product", (t) => `sin(${t}*1234567891*(1234567891*x))`],
+    ["constants with one", (t) => `sin(${t}*3*(2*x))`],
+    ["a sum", (t) => `sin(${t} + 1234567891*(1234567891*x) + 1/3)`],
+    ["a negation", (t) => `cos(-(${t} + x/3))`],
+    ["a power", (t) => `(${t}*1234567891*(1234567891*x) + 1)^2`],
+  ];
+  for (const [name, level] of levels) {
+    let text = "x";
+    for (let i = 0; i < 30; i++) text = level(text);
+    // about 5,000 to 70,000 steps; at 11 levels it was more than 4 million
+    assert.doesNotThrow(() => Symbolic.simplify(text, { exact: true, maxSteps: 200_000 }), name);
+  }
+});
+
+test("simplify with { exact: true } keeps a large integer beside a constant that overflows with it", () => {
+  const text = "10000000000*(10000000000*x)*(1e+300*y)";
+  assert.equal(exactText(text), text); // threw an internal error
+  assert.equal(exactText(`sin(${text}) + 1`), `sin(${text}) + 1`);
+});
+
 test("simplify with { exact: true } agrees with evaluateExact on random rational expressions", () => {
   let state = 12345;
   const pick = (n: number) => {
