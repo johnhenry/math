@@ -2190,7 +2190,8 @@ function flattenMonomial(e: Expr, exact: boolean): Term {
     const l = flattenMonomial(e.left, exact);
     const r = flattenMonomial(e.right, exact);
     const coeff = coeffMul(l.coeff, r.coeff);
-    if (coeffLost("*", coeff, l.coeff, r.coeff)) return atomTerm(mul(rebuildAdditive([l]), rebuildAdditive([r])), exact);
+    if (coeffLost("*", coeff, l.coeff, r.coeff))
+      return atomTerm(mul(rebuildAdditive([l]), rebuildAdditive([r])), exact);
     return mergeFactors(coeff, [...l.factors, ...r.factors]);
   }
   // A division by a nonzero constant is just a fractional coefficient --
