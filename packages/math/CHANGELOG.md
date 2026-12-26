@@ -1,5 +1,12 @@
 # @johnhenry/math
 
+## 0.5.1
+
+### Patch Changes
+
+- 616baf2: `maxSteps` now limits long divisions and powers with long coefficients. `Symbolic.simplify` counted one step for an operation on two fractions however long they were; now it also counts the work of reducing the result: `((31*y)^67)^4*(84-z^5-26*y)/((((5/3)*y)^294)^11*(18*y-88-x/2-y^5))` ran for seconds within 25,000 steps, and `((5*x/7)^1000)^60` within 100,000. An input whose coefficients become fractions with more than about 40 digits both above and below the line can therefore need a larger `maxSteps` than before. Fractions of powers of 2 and 10 are quick to reduce and count as before. Results, and calls without `maxSteps`, are unchanged.
+- 0d772b1: `maxSteps` now stops a call inside one very long reduction of a fraction, not only after it. With `exact: true` and constants of tens of thousands of digits, `Symbolic.simplify` could run far past the limit: `(((2/3)^384)^302+y)^8` with `maxSteps: 100_000` took more than a minute to stop, and now takes about a second. The steps counted for a call that finishes, results, and calls without `maxSteps` are unchanged.
+
 ## 0.5.0
 
 ### Minor Changes
