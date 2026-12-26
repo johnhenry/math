@@ -2087,7 +2087,7 @@ function sumLength(e: Expr): number {
  */
 function multiplyOut(l: Expr, r: Expr, exact: boolean): Expr {
   if (sumLength(l) * sumLength(r) < COLLECT_FIRST) return distribute(l, r);
-  return distribute(collectLikeTerms(l, exact), collectLikeTerms(r, exact));
+  return distribute(simplifyCore(l, exact), simplifyCore(r, exact)); // it also folds constants such as the 2^2 in x/2^2
 }
 
 /** Distribute a product over any top-level +/- structure on either side. */

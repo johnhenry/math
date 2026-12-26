@@ -2631,6 +2631,14 @@ test("expand collects like terms before it multiplies long sums, and takes maxSt
     // 22 million different terms: stopped before they fill the memory
     assert.throws(() => Symbolic.expand("(((x+y+z+1)^8)^8)^8", { exact, maxSteps: 200_000 }), StepLimitError);
   }
+  // constants that are not folded yet do not keep like terms apart
+  for (const text of ["((x/2^2+1)^8)^2", "((x/(-2)+1)^8)^2", "((x/(1+1)+1)^8)^2", "((x^(1+1)+1)^8)^2"]) {
+    for (const exact of [false, true]) {
+      const terms = Symbolic.toString(Symbolic.expand(text, { exact })).split(/ [+-] /);
+      assert.equal(terms.length, 17, `${text}, exact: ${exact}`);
+    }
+  }
+  assert.throws(() => Symbolic.expand("x", { maxSteps: 0 }), RangeError);
   assert.equal(Symbolic.toString(Symbolic.expand("(x+1)^2", { maxSteps: 1_000 })), "x^2 + 2*x + 1");
   assert.throws(() => Symbolic.expand("(x+1)^2", { maxSteps: 1 }), StepLimitError);
 });
