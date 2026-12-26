@@ -118,6 +118,57 @@ const powerOfTwoNear = (size: number): number =>
 
 const MAX_SVD_SWEEPS = 60;
 
+/** The columns of `a` over a power of two near its largest entry (not its norm, which can be too large for a double). */
+function scaledColumns(a: number[][]): { scale: number; columns: number[][] } {
+  const scale = powerOfTwoNear(a.reduce((max, row) => row.reduce((size, x) => Math.max(size, Math.abs(x)), max), 0));
+  return { scale, columns: transposeRaw(a).map((column) => column.map((x) => x / scale)) };
+}
+
+/**
+ * Whether the columns of `a` are so clearly independent that {@link jacobiSvd} cannot find a `negligible` one. `false`
+ * means "not sure". Needs `m >= n` and finite entries, and takes a small part of the time of the SVD.
+ *
+ * Let `c[i]` be the length of column `i` and `B` the matrix with every column divided by its length. The final column `k`
+ * of the SVD is `B` times the vector of `c[i] * v[k][i]`, so its length is at least
+ * `sigma_min(B) / sqrt(n) * Σ c[i] * |v[k][i]|`. It is not negligible when `sigma_min(B) / sqrt(n)` is above
+ * `m * EPSILON`. With `B = QR`, `sigma_min(B)` is at least `1 / ‖R⁻¹‖` in the Frobenius norm. The factor 16 leaves room
+ * for the rounding errors of both computations.
+ */
+function clearlyFullRank(a: number[][]): boolean {
+  const m = a.length;
+  const n = a[0].length;
+  const q = scaledColumns(a).columns;
+  const limit = 1 / (16 * m * ROUNDING * Math.sqrt(n)); // for the norm of the inverse
+  const inverse: number[][] = []; // `inverse[k]` is column k of R⁻¹, which has k + 1 entries
+  let sum = 0;
+  for (let k = 0; k < n; k++) {
+    const x = q[k];
+    const size = norm2(x);
+    if (size === 0) return false;
+    for (let i = 0; i < m; i++) x[i] /= size;
+    // modified Gram-Schmidt: subtract from `x` its component along each earlier column
+    const column: number[] = new Array(k + 1).fill(0);
+    for (let j = 0; j < k; j++) {
+      const y = q[j];
+      let r = 0;
+      for (let i = 0; i < m; i++) r += x[i] * y[i];
+      for (let i = 0; i < m; i++) x[i] -= r * y[i];
+      const known = inverse[j];
+      for (let i = 0; i <= j; i++) column[i] -= r * known[i];
+    }
+    const rest = norm2(x);
+    column[k] = 1;
+    for (let i = 0; i <= k; i++) {
+      column[i] /= rest;
+      sum += column[i] * column[i];
+    }
+    if (!(Math.sqrt(sum) < limit)) return false; // also when `rest` is 0
+    for (let i = 0; i < m; i++) x[i] /= rest;
+    inverse.push(column);
+  }
+  return true;
+}
+
 /** The thin SVD by columns: `a = scale · Σ values[k] · left[k] · right[k]ᵀ` with `min(m, n)` terms, `values` descending. */
 interface Singular {
   /** A power of two. The singular values are `scale * values[k]`, which can be too large for a double. */
@@ -144,9 +195,7 @@ interface Singular {
 function jacobiSvd(a: number[][]): Singular {
   const m = a.length;
   const n = a[0].length;
-  // the largest entry, not the norm, which can be too large for a double
-  const scale = powerOfTwoNear(a.reduce((max, row) => row.reduce((size, x) => Math.max(size, Math.abs(x)), max), 0));
-  const w = transposeRaw(a).map((column) => column.map((x) => x / scale));
+  const { scale, columns: w } = scaledColumns(a);
   const v = identity(n);
   const norms = w.map(norm2);
   const sizes = [...norms];
@@ -364,6 +413,12 @@ export interface EigenResult {
   vectors: Mat;
 }
 
+/** Options for {@link MatrixMath.svd}. */
+export interface SVDOptions {
+  /** For a matrix with more columns than rows, leave out the terms beyond the number of rows. Default `false`. */
+  thin?: boolean;
+}
+
 export interface SVDResult {
   U: Mat;
   S: Vector<number>;
@@ -484,7 +539,10 @@ export class MatrixMath {
    * `1e-12`, and can disagree with it for a matrix of very small numbers or one that is nearly singular.)
    */
   static rank(A: MatrixInput): number {
-    const { values, negligible } = singular(raw(A));
+    const a = raw(A);
+    const tall = a.length >= a[0].length ? a : transposeRaw(a);
+    if (tall.every((row) => row.every(Number.isFinite)) && clearlyFullRank(tall)) return tall[0].length;
+    const { values, negligible } = singular(a);
     return values.filter((value, k) => value > 0 && !negligible[k]).length;
   }
 
@@ -627,8 +685,12 @@ export class MatrixMath {
    * Each value is right to about `EPSILON` times the largest one, so with a condition number up to `1e15` the smallest
    * still has correct digits. One that is no larger than its own possible rounding error means "zero to working precision": it is
    * returned as computed (`1e-17`, say), and its column of `U` is 0. One that is too large for a double is `Infinity`.
+   *
+   * With `{ thin: true }` there are only `k = min(m, n)` terms: `U` is `m x k`, `S` holds `k` values and `V` is `n x k`.
+   * They are the first `k` of the full result, and `A` is still `U·Σ·Vᵀ`. This makes a difference only for `m < n`. With
+   * many more columns than rows it is much faster, because the full `V` is an `n x n` matrix.
    */
-  static svd(A: MatrixInput): SVDResult {
+  static svd(A: MatrixInput, options?: SVDOptions): SVDResult {
     const a = raw(A);
     const m = a.length;
     const n = a[0].length;
@@ -637,14 +699,15 @@ export class MatrixMath {
     const S = values.map((value) => value * scale);
     let V = right;
     if (m < n) {
-      // `n - m` more terms of value 0, and an orthonormal basis for what `right` lacks
+      // terms of value 0 up to the number wanted, and orthonormal vectors for what `right` lacks
       const notFinite = Number.isNaN(values[0]);
-      while (S.length < n) {
+      const terms = options?.thin ? m : n;
+      while (S.length < terms) {
         S.push(notFinite ? Number.NaN : 0);
         U.push(new Array(m).fill(notFinite ? Number.NaN : 0));
       }
       const known = right.filter((_, k) => !negligible[k]);
-      const extra = notFinite ? [] : completeBasis(known, n, n - known.length);
+      const extra = notFinite ? [] : completeBasis(known, n, terms - known.length);
       V = S.map((_, k) => (k < m && !negligible[k] ? right[k] : (extra.shift() ?? new Array(n).fill(Number.NaN))));
     }
     return { U: wrap(transposeRaw(U)), S: vec(S), V: wrap(transposeRaw(V)) };
@@ -695,7 +758,7 @@ export class MatrixMath {
 
   /** The spectral (2-)norm: the largest singular value. */
   static spectralNorm(A: MatrixInput): number {
-    return Math.max(...MatrixMath.svd(A).S);
+    return Math.max(...MatrixMath.svd(A, { thin: true }).S);
   }
 
   /**

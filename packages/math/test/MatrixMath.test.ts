@@ -850,3 +850,96 @@ test("#191 an entry that is not finite makes the results NaN", () => {
     assert.equal(MatrixMath.rank(A), 0);
   }
 });
+
+test("#210 rank of a large matrix of full rank does not need the SVD", () => {
+  // Compared with `conditionNumber`, which is the SVD.
+  let seed = 1;
+  const random = () => {
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647 - 0.5;
+  };
+  const A = Array.from({ length: 120 }, () => Array.from({ length: 120 }, random));
+  const best = (f: () => unknown) =>
+    Math.min(
+      ...[0, 1].map(() => {
+        const start = performance.now();
+        f();
+        return performance.now() - start;
+      }),
+    );
+  assert.equal(MatrixMath.rank(A), 120);
+  const time = best(() => MatrixMath.rank(A));
+  const svdTime = best(() => MatrixMath.conditionNumber(A));
+  assert.ok(time < svdTime / 3, `rank took ${time} ms, the SVD ${svdTime} ms`);
+});
+
+test("#210 the quick check of rank agrees with the SVD", () => {
+  // `conditionNumber` is `Infinity` exactly where the SVD does not find full rank.
+  let seed = 7;
+  const random = () => {
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647 - 0.5;
+  };
+  const counts = { full: 0, deficient: 0 };
+  for (let t = 0; t < 4000; t++) {
+    const m = 2 + (t % 6);
+    const n = 2 + (t % 4);
+    const A = Array.from({ length: m }, () => Array.from({ length: n }, random));
+    // the last column (or row, for a wide matrix) is a combination of the first two but for about 1e-17 to 1e-12
+    const noise = 10 ** (-17 + 5 * (random() + 0.5));
+    if (m >= n) for (const row of A) row[n - 1] = (n > 2 ? row[1] : 0) - 3 * row[0] + noise * random();
+    else A[m - 1] = A[0].map((x, j) => (m > 2 ? A[1][j] : 0) - 3 * x + noise * random());
+    const scaled = t % 2 ? A : A.map((row) => row.map((x, j) => x * 10 ** ((j * 7) % 20)));
+    const full = MatrixMath.conditionNumber(scaled) !== Number.POSITIVE_INFINITY;
+    assert.equal(MatrixMath.rank(scaled) === Math.min(m, n), full, JSON.stringify(scaled));
+    counts[full ? "full" : "deficient"]++;
+  }
+  assert.ok(counts.full > 500 && counts.deficient > 500, JSON.stringify(counts));
+  for (let n = 8; n <= 14; n++) {
+    const hilbert = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => 1 / (i + j + 1)));
+    const deficient = MatrixMath.conditionNumber(hilbert) === Number.POSITIVE_INFINITY;
+    assert.equal(MatrixMath.rank(hilbert) < n, deficient, `Hilbert ${n}`);
+  }
+});
+
+test("#210 svd with { thin: true } is the first min(m, n) terms of the full one", () => {
+  const cut = (M: Parameters<typeof rawM>[0], k: number) => rawM(M).map((row) => row.slice(0, k));
+  const matrices: number[][][] = [
+    rank3,
+    flip(rank3),
+    [[1, 2, 3, 4]],
+    [[0, 0, 0]],
+    [
+      [1, 2, 3],
+      [2, 4, 6],
+    ],
+    [
+      [1, 0, 2, 0],
+      [0, 3, 0, 4],
+    ],
+    [[1], [2], [3]],
+    [[1, Number.NaN, 3]],
+  ];
+  for (const A of matrices) {
+    const k = Math.min(A.length, A[0].length);
+    const full = MatrixMath.svd(A);
+    const thin = MatrixMath.svd(A, { thin: true });
+    assert.deepEqual([...thin.S], [...full.S].slice(0, k));
+    assert.deepEqual(rawM(thin.U), cut(full.U, k));
+    assert.deepEqual(rawM(thin.V), cut(full.V, k));
+    if (!A.flat().every(Number.isFinite)) continue;
+    const us = rawM(thin.U).map((row) => row.map((x, i) => x * (thin.S[i] as number)));
+    assert.ok(closeM(matmul(us, flip(rawM(thin.V))), A, 1e-13));
+    assert.ok(closeM(matmul(flip(rawM(thin.V)), rawM(thin.V)), identityOf(k), 1e-14));
+  }
+  assert.equal(MatrixMath.svd(flip(rank3)).S.length, flip(rank3)[0].length, "the default is the full one");
+});
+
+test("#210 the thin svd and the spectral norm of a very wide matrix are quick", { timeout: 20_000 }, () => {
+  // The full `V` has 9 million entries here, and building it takes over half a minute.
+  const wide = Array.from({ length: 2 }, (_, i) => Array.from({ length: 3000 }, (_, j) => Math.sin(i * 300 + j * j)));
+  const { S, V } = MatrixMath.svd(wide, { thin: true });
+  assert.equal(S.length, 2);
+  assert.deepEqual([V.length, (V[0] as unknown as number[]).length], [3000, 2]);
+  assert.equal(MatrixMath.spectralNorm(wide), S[0]);
+});
