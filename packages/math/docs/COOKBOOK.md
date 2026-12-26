@@ -97,6 +97,7 @@ MatrixMath.eigenSymmetric(sym); // { values, vectors }, descending order
 
 MatrixMath.leastSquares(A, [1, 2, 3]); // by QR; a column that depends on the ones before it gets 0
 MatrixMath.svd(A); // { U, S, V }, S descending
+MatrixMath.svd(A, { thin: true }); // only the first min(rows, columns) columns of U and V; much faster for a long matrix
 MatrixMath.rank(A); // => 3
 MatrixMath.conditionNumber(A); // largest over smallest singular value; Infinity when the rank is not full
 ```

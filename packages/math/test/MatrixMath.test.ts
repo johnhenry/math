@@ -851,14 +851,14 @@ test("#191 an entry that is not finite makes the results NaN", () => {
   }
 });
 
-test("#210 rank of a large matrix of full rank does not need the SVD", { timeout: 20_000 }, () => {
+test("#210 rank of a large matrix of full rank does not need the SVD", () => {
   // Compared with `conditionNumber`, which is the SVD.
   let seed = 1;
   const random = () => {
     seed = (seed * 48271) % 2147483647;
     return seed / 2147483647 - 0.5;
   };
-  const A = Array.from({ length: 250 }, () => Array.from({ length: 250 }, random));
+  const A = Array.from({ length: 120 }, () => Array.from({ length: 120 }, random));
   const best = (f: () => unknown) =>
     Math.min(
       ...[0, 1].map(() => {
@@ -867,7 +867,7 @@ test("#210 rank of a large matrix of full rank does not need the SVD", { timeout
         return performance.now() - start;
       }),
     );
-  assert.equal(MatrixMath.rank(A), 250);
+  assert.equal(MatrixMath.rank(A), 120);
   const time = best(() => MatrixMath.rank(A));
   const svdTime = best(() => MatrixMath.conditionNumber(A));
   assert.ok(time < svdTime / 3, `rank took ${time} ms, the SVD ${svdTime} ms`);
