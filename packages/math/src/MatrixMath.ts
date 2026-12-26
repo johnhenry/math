@@ -109,14 +109,19 @@ function norm2(v: number[]): number {
   return unit * Math.sqrt(sum);
 }
 
-/** The power of two just below `size`: dividing by it is exact, and keeps squares and products in range. */
+/**
+ * The power of two just below `size`: dividing by it is exact, and keeps squares and products in range. (`log2` of the
+ * largest doubles rounds up to 1024, and `2 ** 1024` is `Infinity`.)
+ */
 const powerOfTwoNear = (size: number): number =>
-  size > 0 && Number.isFinite(size) ? 2 ** Math.floor(Math.log2(size)) : 1;
+  size > 0 && Number.isFinite(size) ? 2 ** Math.min(Math.floor(Math.log2(size)), 1023) : 1;
 
 const MAX_SVD_SWEEPS = 60;
 
-/** The thin SVD by columns: `a = Σ values[k] · left[k] · right[k]ᵀ` with `min(m, n)` terms, `values` descending. */
+/** The thin SVD by columns: `a = scale · Σ values[k] · left[k] · right[k]ᵀ` with `min(m, n)` terms, `values` descending. */
 interface Singular {
+  /** A power of two. The singular values are `scale * values[k]`, which can be too large for a double. */
+  scale: number;
   values: number[];
   /** Whether `values[k]` is no larger than its possible rounding error, so that it may as well be 0. */
   negligible: boolean[];
@@ -139,7 +144,8 @@ interface Singular {
 function jacobiSvd(a: number[][]): Singular {
   const m = a.length;
   const n = a[0].length;
-  const scale = powerOfTwoNear(norm2(a.map(norm2)));
+  // the largest entry, not the norm, which can be too large for a double
+  const scale = powerOfTwoNear(a.reduce((max, row) => row.reduce((size, x) => Math.max(size, Math.abs(x)), max), 0));
   const w = transposeRaw(a).map((column) => column.map((x) => x / scale));
   const v = identity(n);
   const norms = w.map(norm2);
@@ -187,7 +193,8 @@ function jacobiSvd(a: number[][]): Singular {
   }
   const order = norms.map((_, k) => k).sort((p, q) => norms[q] - norms[p]);
   return {
-    values: order.map((k) => norms[k] * scale),
+    scale,
+    values: order.map((k) => norms[k]),
     negligible: order.map((k) => negligible[k]),
     left: order.map((k) => w[k].map((x) => (negligible[k] ? 0 : x / norms[k]))),
     right: order.map((k) => v[k]),
@@ -203,6 +210,7 @@ function singular(a: number[][]): Singular {
     const nan = (count: number, length: number) =>
       Array.from({ length: count }, () => new Array(length).fill(Number.NaN));
     return {
+      scale: 1,
       values: new Array(k).fill(Number.NaN),
       negligible: new Array(k).fill(false),
       left: nan(k, m),
@@ -618,15 +626,15 @@ export class MatrixMath {
    *
    * Each value is right to about `EPSILON` times the largest one, so with a condition number up to `1e15` the smallest
    * still has correct digits. One that is no larger than its own possible rounding error means "zero to working precision": it is
-   * returned as computed (`1e-17`, say), and its column of `U` is 0.
+   * returned as computed (`1e-17`, say), and its column of `U` is 0. One that is too large for a double is `Infinity`.
    */
   static svd(A: MatrixInput): SVDResult {
     const a = raw(A);
     const m = a.length;
     const n = a[0].length;
-    const { values, negligible, left, right } = singular(a);
+    const { scale, values, negligible, left, right } = singular(a);
     const U = left.map((u, k) => (negligible[k] ? new Array(m).fill(0) : u));
-    const S = [...values];
+    const S = values.map((value) => value * scale);
     let V = right;
     if (m < n) {
       // `n - m` more terms of value 0, and an orthonormal basis for what `right` lacks
@@ -661,13 +669,20 @@ export class MatrixMath {
    */
   static pseudoInverse(A: MatrixInput): Mat {
     const a = raw(A);
-    const { values, negligible, left, right } = singular(a);
+    const { scale, values, negligible, left, right } = singular(a);
     const out = zeros(a[0].length, a.length);
     values.forEach((value, k) => {
       if (negligible[k]) return;
+      // Dividing by a power of two last keeps `1 / value` in range. That of the singular value itself may not fit.
+      const near = powerOfTwoNear(value);
+      const whole = near * scale;
+      const fits = whole !== 0 && Number.isFinite(whole);
       out.forEach((row, i) => {
-        const factor = right[k][i] / value;
-        for (let j = 0; j < row.length; j++) row[j] += factor * left[k][j];
+        const factor = right[k][i] / (value / near);
+        for (let j = 0; j < row.length; j++) {
+          const term = factor * left[k][j];
+          row[j] += fits ? term / whole : term / near / scale;
+        }
       });
     });
     return wrap(out);
