@@ -5,25 +5,33 @@
  * polynomial GCDs.
  */
 
-/** Set while an operation of `Symbolic` has a step budget: called with the steps of each long gcd. Not exported from the package. */
+/** Set while an operation of `Symbolic` has a step budget: called with the steps of each long gcd, a very long one in parts. Not exported from the package. */
 export const gcdWork: { count?: (steps: number) => void } = {};
 
 /** From this many rounds on, a gcd takes longer than the step of the term it belongs to. */
 const LONG_GCD_ROUNDS = 40;
+/** A longer gcd reports its steps each time it has done this many rounds. */
+const GCD_REPORT_ROUNDS = 1_000;
 
 /** The non-negative greatest common divisor. Not exported from the package. */
 export function bgcd(a: bigint, b: bigint): bigint {
   let x = a < 0n ? -a : a;
   let y = b < 0n ? -b : b;
+  const { count } = gcdWork;
   let rounds = 0;
+  let digits = 0;
+  let counted = 0;
   while (y) {
     [x, y] = [y, x % y];
     rounds++;
-  }
-  // Counted by the rounds it took, not by the digits alone: powers of 2 and 10 end after a few, however long they are.
-  if (rounds > LONG_GCD_ROUNDS && gcdWork.count) {
-    const digits = Math.min(a.toString(16).length, b.toString(16).length);
-    gcdWork.count(Math.floor((rounds * digits) / 2_340)); // a round on 1,000 digits takes about half a microsecond
+    // Counted by the rounds it took, not by the digits alone: powers of 2 and 10 end after a few, however long they are.
+    // A very long gcd is also counted on the way, so that it stops near the limit and not after its last round.
+    if (count && (y ? rounds % GCD_REPORT_ROUNDS === 0 : rounds > LONG_GCD_ROUNDS)) {
+      digits ||= Math.min(a.toString(16).length, b.toString(16).length);
+      const steps = Math.floor((rounds * digits) / 2_340); // a round on 1,000 digits takes about half a microsecond
+      count(steps - counted);
+      counted = steps;
+    }
   }
   return x;
 }

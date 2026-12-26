@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Numerical } from "../src/Numerical.ts";
-import { Rational } from "../src/Rational.ts";
+import { bgcd, gcdWork, Rational } from "../src/Rational.ts";
 import { Structure } from "../src/Structure.ts";
 import {
   DegenerateOdeError,
@@ -2658,6 +2658,48 @@ test("maxSteps counts long coefficients by their length (issue #230)", () => {
   }
   // Short coefficients cost no more than before.
   assert.doesNotThrow(() => Symbolic.simplify("(x+1)^8*(x^7+3*x+1)/((x+1)^7*(x^8-x+5))", { maxSteps: 2_300 }));
+});
+
+test("maxSteps stops inside one very long gcd (issue #234)", () => {
+  // Watch what each gcd reports; the steps are compared, not the time.
+  let count: ((steps: number) => void) | undefined;
+  let reported = 0;
+  Object.defineProperty(gcdWork, "count", {
+    configurable: true,
+    get: () =>
+      count &&
+      ((steps: number) => {
+        reported += steps;
+        count?.(steps);
+      }),
+    set: (value: typeof count) => {
+      count = value;
+    },
+  });
+  try {
+    // Counted after the last round only, these reached 900,000 to 10 million steps.
+    for (const text of ["((2/3)^384)^302+y", "(((2/3)^384)^302+y)^8", "(x+((2/3)^205)^544)^7"]) {
+      reported = 0;
+      assert.throws(() => Symbolic.simplify(text, { exact: true, maxSteps: 100_000 }), StepLimitError, text);
+      assert.ok(reported < 300_000, `${text}: ${reported} steps`);
+    }
+    // The parts add up to the count of the whole.
+    const [a, b] = [3n ** 9_000n, 2n ** 14_000n + 1n];
+    let rounds = 0;
+    for (let [x, y] = [a, b]; y; [x, y] = [y, x % y]) rounds++;
+    assert.ok(rounds > 5_000);
+    const parts: number[] = [];
+    count = (steps) => parts.push(steps);
+    bgcd(a, b);
+    assert.equal(parts.length, Math.ceil(rounds / 1_000));
+    assert.equal(
+      parts.reduce((sum, part) => sum + part, 0),
+      Math.floor((rounds * b.toString(16).length) / 2_340),
+    );
+  } finally {
+    delete gcdWork.count;
+  }
+  assert.equal(gcdWork.count, undefined);
 });
 
 test("maxSteps: a spent budget does not leak into the next call, and a bad value throws (issue #192)", () => {
