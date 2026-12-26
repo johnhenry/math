@@ -4697,8 +4697,8 @@ const MAX_COEFFICIENT_DIGITS = 1_000_000;
  */
 const MAX_QUOTIENT_DIGITS = 2_000;
 
-/** Of all coefficients together, up to which a quotient is scaled first. Dividing long integers takes quadratic time. */
-const MAX_SCALED_DIGITS = 10_000;
+/** Of all coefficients together, up to which a factor that they share is looked for. */
+const MAX_CONTENT_DIGITS = 10_000;
 
 const hexDigits = (n: bigint): number => n.toString(16).length;
 
@@ -4981,6 +4981,53 @@ function bigGcd(a: bigint, b: bigint): bigint {
   return x;
 }
 
+/** Cancel the greatest common divisor of two polynomials without a common monomial factor. */
+function cancelCommon(n: Poly, d: Poly): Ratio {
+  if (polyIsConst(d)) return { n, d };
+  const g = polyGcd(n, d);
+  if (!polyIsConst(g)) return { n: polyDivMod(n, g).q, d: polyDivMod(d, g).q };
+  // Several atoms: still cancel when one side divides the other exactly.
+  const dn = polyDivMod(n, d);
+  if (dn.r.length === 0) return ratioFromPoly(dn.q);
+  const nd = polyDivMod(d, n);
+  if (nd.r.length === 0) return { n: polyConst(Rational.One), d: nd.q };
+  return { n, d };
+}
+
+/** `p` divided by a factor that all its coefficients share, and that factor. No coefficient gets longer. */
+function withoutContent(p: Poly): { rest: Poly; content: Rational } {
+  let numerator = 0n;
+  let denominator = 0n;
+  for (const { c } of p) {
+    numerator = bigGcd(numerator, c.numerator);
+    denominator = bigGcd(denominator, c.denominator);
+  }
+  const rest = p.map(({ exps, c }) => ({
+    exps,
+    c: new Rational(c.numerator / numerator, c.denominator / denominator),
+  }));
+  return { rest, content: new Rational(numerator, denominator) };
+}
+
+const coefficientDigits = (p: Poly): number =>
+  p.reduce((sum, { c }) => sum + hexDigits(c.numerator) + hexDigits(c.denominator), 0);
+
+/**
+ * {@link cancelCommon} for coefficients that reach MAX_QUOTIENT_DIGITS only because all of them share a long factor:
+ * without it, `((2*x)^1000)^8*(x+1)/(((2*x)^1000)^8*(x+2))` is a short quotient. Undefined when that is not the case.
+ */
+function cancelWithoutContent(n: Poly, d: Poly): Ratio | undefined {
+  const digits = coefficientDigits(n) + coefficientDigits(d);
+  if (digits <= MAX_QUOTIENT_DIGITS || digits > MAX_CONTENT_DIGITS) return undefined;
+  tick(Math.ceil(digits ** 2 / 400)); // the divisors of long integers take quadratic time
+  const top = withoutContent(n);
+  const bottom = withoutContent(d);
+  if (coefficientDigits(top.rest) + coefficientDigits(bottom.rest) > MAX_QUOTIENT_DIGITS) return undefined;
+  const reduced = cancelCommon(top.rest, bottom.rest);
+  const factor = top.content.divide(bottom.content);
+  return { n: reduced.n.map((t) => ({ exps: t.exps, c: t.c.multiply(factor) })), d: reduced.d };
+}
+
 /** Cancel common factors, then scale to coprime integer coefficients with a positive denominator lead. */
 function ratioReduce(r: Ratio): Ratio {
   if (r.n.length === 0) return ratioFromPoly([]);
@@ -4990,35 +5037,12 @@ function ratioReduce(r: Ratio): Ratio {
     n = polyDivMonomial(n, m);
     d = polyDivMonomial(d, m);
   }
-  if (!polyIsConst(d)) {
-    // Divide with leading coefficients of 1: a long factor of all coefficients would reach MAX_QUOTIENT_DIGITS at once.
-    let factor = Rational.One;
-    const digits = [...n, ...d].reduce((s, { c }) => s + hexDigits(c.numerator) + hexDigits(c.denominator), 0);
-    if (digits <= MAX_SCALED_DIGITS) {
-      tick(Math.ceil(digits ** 2 / 400)); // so that a step stays below about a microsecond
-      factor = n[0].c.divide(d[0].c);
-      n = polyMonic(n);
-      d = polyMonic(d);
-    }
-    const g = polyGcd(n, d);
-    if (!polyIsConst(g)) {
-      n = polyDivMod(n, g).q;
-      d = polyDivMod(d, g).q;
-    } else {
-      // Several atoms: still cancel when one side divides the other exactly.
-      const dn = polyDivMod(n, d);
-      if (dn.r.length === 0) {
-        n = dn.q;
-        d = polyConst(Rational.One);
-      } else {
-        const nd = polyDivMod(d, n);
-        if (nd.r.length === 0) {
-          d = nd.q;
-          n = polyConst(Rational.One);
-        }
-      }
-    }
-    n = n.map((t) => ({ exps: t.exps, c: t.c.multiply(factor) }));
+  try {
+    ({ n, d } = cancelCommon(n, d));
+  } catch (err) {
+    const reduced = err instanceof RatBail ? cancelWithoutContent(n, d) : undefined;
+    if (!reduced) throw err;
+    ({ n, d } = reduced);
   }
   if (polyIsConst(d)) {
     const c = d[0].c;
