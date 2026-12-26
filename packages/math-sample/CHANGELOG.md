@@ -1,5 +1,20 @@
 # @johnhenry/math-sample
 
+## 0.2.0
+
+### Minor Changes
+
+- c3e13bc: `sampleSpaceCurve` takes `adaptive: true` (with `maxAngle` and `maxDepth`) to add samples where the curve bends. Off by default.
+- fca3d2d: Add `sampleSurfaceAdaptive(f, xDomain, yDomain, options?)`: samples `z = f(x, y)` with small triangles where the surface bends and large ones where it is flat. It returns the new `IndexedMesh` type (positions, normals, indices, bounds, progress), stitched so that there are no cracks between large and small cells. It takes the same `zRange`, `gradient`, budget and cancellation options as `sampleSurface`. `Mesh` and `sampleSurface` are unchanged.
+- c3e13bc: `sampleSurface` takes `gradient` and `sampleParametricSurface` takes `normal` for exact normals; finite differences stay the default and the fallback. New exported types `SurfaceOptions` and `ParametricSurfaceOptions`.
+- 58eef71: Add `sampleImplicitRobust(expr, xDomain, yDomain, options?)` to `@johnhenry/math-sample/expr`. It draws `expr = 0` by splitting the window and dropping the pieces that interval arithmetic proves have no zero, so features thinner than a grid cell are kept, and isolated points such as `x^2 + y^2 = 0` come back as `dots`. It needs a version of `@johnhenry/math` with `Symbolic.evaluateInterval` and throws a clear error without it; the peer range is unchanged, because the rest of the package does not need it. `sampleImplicit` is unchanged. `depth: 12` throws a `RangeError` when too much of the window cannot be excluded, for example with `tan`.
+- 25674d1: Add `joinSegments(segments, tolerance?)`: chains the unjoined marching-squares segments of `sampleImplicit` and `sampleContours` into long polylines by matching endpoints, and reports which polylines closed into loops. `sampleImplicit` and `sampleContours` are unchanged.
+- c3e13bc: `classifyFixedPoint` and the fixed points of `samplePhasePortrait` have an optional `repeated: "star" | "degenerate"` field that tells the two apart when `type` is `"... star or degenerate node"`. `type` is unchanged.
+
+### Patch Changes
+
+- c3e13bc: Docs: which outputs are `Float32Array` (meshes, 3D vector fields, complex rasters) and which are `Float64Array` (everything else), in the README and on each return type.
+
 ## 0.1.1
 
 ### Patch Changes
