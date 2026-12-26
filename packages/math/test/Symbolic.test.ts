@@ -2648,8 +2648,13 @@ test("maxSteps counts long coefficients by their length (issue #230)", () => {
   for (const text of [
     "((31*y)^67)^4*(84-z^5-26*y)/((((5/3)*y)^294)^11*(18*y-88-x/2-y^5))",
     "(x^200)/(7^200-1e200*(x+1))",
+    "((5*x/7)^1000)^60", // one power, stopped before it starts
   ]) {
     assert.throws(() => Symbolic.simplify(text, { maxSteps: 100_000 }), StepLimitError, text);
+  }
+  // Long coefficients of powers of 2 and 10 are reduced in a few rounds, so they cost no more than before.
+  for (const text of ["x^100/(1024*x+0.5)", "(8*x^50+0.5*x)/(1e6*x+0.001)", "x^100*(x+1)/((2+1000*x)*(x+2))"]) {
+    assert.doesNotThrow(() => Symbolic.simplify(text, { maxSteps: 10_000 }), text);
   }
   // Short coefficients cost no more than before.
   assert.doesNotThrow(() => Symbolic.simplify("(x+1)^8*(x^7+3*x+1)/((x+1)^7*(x^8-x+5))", { maxSteps: 2_300 }));

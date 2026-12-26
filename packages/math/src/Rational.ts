@@ -5,10 +5,26 @@
  * polynomial GCDs.
  */
 
-function bgcd(a: bigint, b: bigint): bigint {
+/** Set while an operation of `Symbolic` has a step budget: called with the steps of each long gcd. Not exported from the package. */
+export const gcdWork: { count?: (steps: number) => void } = {};
+
+/** From this many rounds on, a gcd takes longer than the step of the term it belongs to. */
+const LONG_GCD_ROUNDS = 40;
+
+/** The non-negative greatest common divisor. Not exported from the package. */
+export function bgcd(a: bigint, b: bigint): bigint {
   let x = a < 0n ? -a : a;
   let y = b < 0n ? -b : b;
-  while (y) [x, y] = [y, x % y];
+  let rounds = 0;
+  while (y) {
+    [x, y] = [y, x % y];
+    rounds++;
+  }
+  // Counted by the rounds it took, not by the digits alone: powers of 2 and 10 end after a few, however long they are.
+  if (rounds > LONG_GCD_ROUNDS && gcdWork.count) {
+    const digits = Math.min(a.toString(16).length, b.toString(16).length);
+    gcdWork.count(Math.floor((rounds * digits) / 2_340)); // a round on 1,000 digits takes about half a microsecond
+  }
   return x;
 }
 
