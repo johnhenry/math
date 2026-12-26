@@ -123,3 +123,15 @@ test("a depth that would leave too many cells is refused early, with a clear err
   const budget = { depth: 12, maxCells: 100_000 };
   assert.equal(sampleImplicitRobust("0*x", even, even, budget).progress.reason, "cells");
 });
+
+test("an older @johnhenry/math, without evaluateInterval, is named with the version that is needed", () => {
+  const symbolic = Symbolic as { evaluateInterval?: unknown };
+  const { evaluateInterval } = symbolic;
+  symbolic.evaluateInterval = undefined;
+  try {
+    assert.throws(() => sampleImplicitRobust("x - y", even, even), /needs @johnhenry\/math 0\.5\.0 or later/);
+    assert.equal(compileExpression("2*x")(3), 6);
+  } finally {
+    symbolic.evaluateInterval = evaluateInterval;
+  }
+});
