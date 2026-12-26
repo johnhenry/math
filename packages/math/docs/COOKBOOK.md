@@ -228,7 +228,7 @@ Symbolic.toString(Symbolic.simplify("x + 1/2 + 1/3", { exact: true })); // => "x
 Symbolic.toString(Symbolic.expand("(x+1/2)^2", { exact: true })); // => "x^2 + x + 1/4"
 Symbolic.toString(Symbolic.substitute("x^2 + 1", "x", "y+1")); // in terms of y
 
-// simplify, differentiate, integrate and solve take `{ maxSteps }`, which throws a StepLimitError when the
+// simplify, expand, differentiate, integrate and solve take `{ maxSteps }`, which throws a StepLimitError when the
 // work gets too large. The count is the same on every machine; there is no limit by default.
 Symbolic.toString(Symbolic.differentiate("x^3", "x", { maxSteps: 10_000 })); // => "3*x^2"
 // Symbolic.integrate("x^x^x^x^x^x^x^x^x^x^x^x^x^x^x^x", "x", { maxSteps: 10_000 }) throws a StepLimitError

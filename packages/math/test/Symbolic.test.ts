@@ -2620,6 +2620,29 @@ test("maxSteps: the same input stops at the same count, and the result is the on
   }
 });
 
+test("expand collects like terms before it multiplies long sums, and takes maxSteps (issue #228)", () => {
+  // was a sum of 3^18 products, more than the memory of Node can hold
+  for (const exact of [false, true]) {
+    const text = "(((((3+x)+(y^2))^3)^2)^3)";
+    const expanded = Symbolic.expand(text, { exact, maxSteps: 1_000_000 });
+    assert.equal(Symbolic.toString(expanded).split(" + ").length, 190);
+    const at = { x: 0.5, y: 0.25 };
+    assert.ok(Math.abs(Symbolic.evaluate(expanded, at) / 3.5625 ** 18 - 1) < 1e-12);
+    // 22 million different terms: stopped before they fill the memory
+    assert.throws(() => Symbolic.expand("(((x+y+z+1)^8)^8)^8", { exact, maxSteps: 200_000 }), StepLimitError);
+  }
+  // constants that are not folded yet do not keep like terms apart
+  for (const text of ["((x/2^2+1)^8)^2", "((x/(-2)+1)^8)^2", "((x/(1+1)+1)^8)^2", "((x^(1+1)+1)^8)^2"]) {
+    for (const exact of [false, true]) {
+      const terms = Symbolic.toString(Symbolic.expand(text, { exact })).split(/ [+-] /);
+      assert.equal(terms.length, 17, `${text}, exact: ${exact}`);
+    }
+  }
+  assert.throws(() => Symbolic.expand("x", { maxSteps: 0 }), RangeError);
+  assert.equal(Symbolic.toString(Symbolic.expand("(x+1)^2", { maxSteps: 1_000 })), "x^2 + 2*x + 1");
+  assert.throws(() => Symbolic.expand("(x+1)^2", { maxSteps: 1 }), StepLimitError);
+});
+
 test("maxSteps: a spent budget does not leak into the next call, and a bad value throws (issue #192)", () => {
   assert.throws(() => Symbolic.integrate("sin(x)", "x", { maxSteps: 1 }), StepLimitError);
   assert.equal(Symbolic.toString(Symbolic.integrate("cos(x)")), "sin(x)");
