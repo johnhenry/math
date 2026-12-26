@@ -783,6 +783,58 @@ test("#191 large wide and rank-deficient matrices", { timeout: 60_000 }, () => {
   assert.equal(MatrixMath.rank(make((i, j) => i + j)), 2);
 });
 
+test("#210 a matrix whose norm is too large for a double", () => {
+  const h = 1.7e308;
+  const A = [
+    [h, h],
+    [h, -h],
+  ];
+  assert.equal(MatrixMath.rank(A), 2); // was 0
+  closeRel(MatrixMath.conditionNumber(A), 1, 1e-15);
+  assert.equal(MatrixMath.rank(times(identityOf(3), Number.MAX_VALUE)), 3);
+  const ones = Array.from({ length: 3 }, () => [h, h]);
+  assert.equal(MatrixMath.rank(ones), 1);
+  assert.equal(MatrixMath.rank(flip(ones)), 1);
+  assert.equal(MatrixMath.conditionNumber(ones), Number.POSITIVE_INFINITY);
+  // 1 / (2h) is below the smallest normal double, so it has fewer digits
+  const P = rawM(MatrixMath.pseudoInverse(A));
+  assert.ok(
+    closeM(
+      times(P, 2 ** 1000),
+      times(
+        [
+          [1, 1],
+          [1, -1],
+        ],
+        2 ** 1000 / h / 2,
+      ),
+      1e-20,
+    ),
+  );
+  // the smallest singular value, divided by the largest, is below the range of a double with all its digits
+  for (const [large, small] of [
+    [1e200, 1e-120],
+    [1e160, 1e-160],
+  ]) {
+    const [[a, b], [c, d]] = rawM(
+      MatrixMath.pseudoInverse([
+        [large, 0],
+        [0, small],
+      ]),
+    );
+    assert.deepEqual([b, c], [0, 0]);
+    closeRel(a, 1 / large, 1e-15);
+    closeRel(d, 1 / small, 2e-4); // the division by the largest entry costs digits
+  }
+  // the singular values are 2.4e308
+  assert.deepEqual([...MatrixMath.svd(A).S], [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]);
+  // the same at every scale that a double allows
+  const integers = rank3.map((row) => row.map((x) => Math.round(x * 4)));
+  for (const e of [-1070, -600, 0, 600, 1015]) {
+    assert.equal(MatrixMath.rank(times(integers, 2 ** e)), exactRank(integers), `2^${e}`);
+  }
+});
+
 test("#191 an entry that is not finite makes the results NaN", () => {
   for (const A of [
     [
