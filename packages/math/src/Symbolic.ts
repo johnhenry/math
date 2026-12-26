@@ -586,7 +586,7 @@ export interface SimplifyOptions {
   exact?: boolean;
 }
 
-/** Options of {@link Symbolic.simplify}, {@link Symbolic.differentiate}, {@link Symbolic.integrate} and {@link Symbolic.solve}. */
+/** Options of {@link Symbolic.simplify}, {@link Symbolic.expand}, {@link Symbolic.differentiate}, {@link Symbolic.integrate} and {@link Symbolic.solve}. */
 export interface StepLimitOptions {
   /**
    * Stop with a {@link StepLimitError} after this many steps: a positive integer, or `Infinity`. Default: no limit.
@@ -929,17 +929,22 @@ export class Symbolic {
    * `(x+1)^2 -> x^2+2*x+1`. With `{ exact: true }`, constants are kept as fractions under the rules of
    * {@link simplify}: `(x+1/2)^2` is `x^2 + x + 1/4`, by default `x^2 + x + 0.25`. A division by a constant is
    * then distributed too: `(x+1)/2` is `x/2 + 1/2`, by default left as it is.
+   *
+   * The result can be far longer than the input: `(((x+y+z+1)^8)^8)^8` has 22 million terms. `{ maxSteps }` bounds the
+   * work, and with it the memory, see {@link StepLimitOptions}.
    */
-  static expand(expr: Expr | string, options?: SimplifyOptions): Expr {
+  static expand(expr: Expr | string, options?: SimplifyOptions & StepLimitOptions): Expr {
     const exact = options?.exact === true;
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
-    let cur = e;
-    for (let i = 0; i < 30; i++) {
-      const next = simplifyCore(expandOnce(cur, exact), exact);
-      if (equal(next, cur)) return next;
-      cur = next;
-    }
-    return cur;
+    return withStepLimit(options, () => {
+      let cur = e;
+      for (let i = 0; i < 30; i++) {
+        const next = simplifyCore(expandOnce(cur, exact), exact);
+        if (equal(next, cur)) return next;
+        cur = next;
+      }
+      return cur;
+    });
   }
 
   /**
@@ -2010,6 +2015,8 @@ function substituteArguments(body: Expr, args: ReadonlyMap<string, Expr>): Expr 
 
 // -- expansion ----------------------------------------------------------------
 const MAX_EXPAND_POWER = 8;
+/** From this number of products on, the like terms of both factors are collected before they are multiplied. */
+const COLLECT_FIRST = 10_000;
 
 function expandOnce(e: Expr, exact: boolean): Expr {
   switch (e.type) {
@@ -2041,13 +2048,13 @@ function expandOnce(e: Expr, exact: boolean): Expr {
         (base.type === "add" || base.type === "sub")
       ) {
         let result: Expr = base;
-        for (let i = 1; i < e.exp.value; i++) result = distribute(result, base);
+        for (let i = 1; i < e.exp.value; i++) result = multiplyOut(result, base, exact);
         return result;
       }
       return pow(base, expandOnce(e.exp, exact));
     }
     case "mul":
-      return distribute(expandOnce(e.left, exact), expandOnce(e.right, exact));
+      return multiplyOut(expandOnce(e.left, exact), expandOnce(e.right, exact), exact);
     case "cmp":
       return cmp(e.op, expandOnce(e.left, exact), expandOnce(e.right, exact));
     case "piecewise":
@@ -2068,8 +2075,24 @@ function distributeDivision(sum: Expr, divisor: Expr): Expr {
   return { ...sum, left: distributeDivision(sum.left, divisor), right: distributeDivision(sum.right, divisor) };
 }
 
+/** The number of terms that {@link distribute} finds in `e`. */
+function sumLength(e: Expr): number {
+  tick();
+  return e.type === "add" || e.type === "sub" ? sumLength(e.left) + sumLength(e.right) : 1;
+}
+
+/**
+ * {@link distribute}, for factors that may be long. Without collecting in between, `(((3+x+y^2)^3)^2)^3` would be a sum
+ * of 3^18 products, although only 190 of them differ (issue #228).
+ */
+function multiplyOut(l: Expr, r: Expr, exact: boolean): Expr {
+  if (sumLength(l) * sumLength(r) < COLLECT_FIRST) return distribute(l, r);
+  return distribute(collectLikeTerms(l, exact), collectLikeTerms(r, exact));
+}
+
 /** Distribute a product over any top-level +/- structure on either side. */
 function distribute(l: Expr, r: Expr): Expr {
+  tick();
   if (l.type === "add") return add(distribute(l.left, r), distribute(l.right, r));
   if (l.type === "sub") return sub(distribute(l.left, r), distribute(l.right, r));
   if (r.type === "add") return add(distribute(l, r.left), distribute(l, r.right));
