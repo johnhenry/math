@@ -1783,7 +1783,8 @@ function orUnfolded<T>(build: () => T, fallback: T): T {
 function simplifyCore(expr: Expr | string, exact = false): Expr {
   let e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
   for (let i = 0; i < 30; i++) {
-    const next = collectLikeTerms(simplifyOnce(e, exact), exact);
+    const once = simplifyOnce(e, exact);
+    const next = collectOnce(once, exact);
     if (equal(next, e)) return next;
     e = next;
   }
@@ -2093,8 +2094,34 @@ interface Term {
   factors: Factor[];
 }
 
+/**
+ * What {@link collectLikeTerms} gave for each node of the expression that is collected, and those results themselves,
+ * which stay as they are. A node can be reached twice: `div` collects its numerator and then takes the result apart, and
+ * in exact mode the operands of a sum or product are collected on their own when its constants have no exact form
+ * together. Without this, each level of nesting would double the work (issues #218 and #222).
+ */
+let collected: Map<Expr, Expr> | null = null;
+
+function collectOnce(e: Expr, exact: boolean): Expr {
+  collected = new Map();
+  try {
+    return collectLikeTerms(e, exact);
+  } finally {
+    collected = null;
+  }
+}
+
 function collectLikeTerms(e: Expr, exact: boolean): Expr {
   tick();
+  const known = collected?.get(e);
+  if (known) return known;
+  const result = collectNode(e, exact);
+  collected?.set(e, result);
+  if (!collected?.has(result)) collected?.set(result, result);
+  return result;
+}
+
+function collectNode(e: Expr, exact: boolean): Expr {
   switch (e.type) {
     case "const":
     case "var":
@@ -2125,14 +2152,15 @@ function collectLikeTerms(e: Expr, exact: boolean): Expr {
     case "add":
     case "sub":
     case "mul": {
-      const terms: Term[] = [];
-      flattenAdditive(e, 1, terms, exact);
-      if (!exact) return rebuildAdditive(groupTerms(terms));
-      const unfolded =
-        e.type === "neg"
-          ? neg(collectLikeTerms(e.arg, exact))
-          : { ...e, left: collectLikeTerms(e.left, exact), right: collectLikeTerms(e.right, exact) };
-      return orUnfolded(() => rebuildAdditive(groupTerms(terms)), unfolded);
+      const build = (): Expr => {
+        const terms: Term[] = [];
+        flattenAdditive(e, 1, terms, exact);
+        return rebuildAdditive(groupTerms(terms));
+      };
+      const folded = exact ? orUnfolded(build, null) : build();
+      if (folded !== null) return folded;
+      if (e.type === "neg") return neg(collectLikeTerms(e.arg, exact));
+      return { ...e, left: collectLikeTerms(e.left, exact), right: collectLikeTerms(e.right, exact) };
     }
     case "cmp":
       return cmp(e.op, collectLikeTerms(e.left, exact), collectLikeTerms(e.right, exact));
