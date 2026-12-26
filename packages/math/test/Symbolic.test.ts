@@ -2664,6 +2664,27 @@ test("simplify gives up early on a division or a power that cannot give a shorte
   ]) {
     assert.equal(Symbolic.toString(Symbolic.simplify(text, { maxSteps: 2_000_000 })), want, text);
   }
+  // coefficients of 8,000 bits, all with a common factor (issue #221)
+  for (const [text, want] of [
+    ["((2*x)^1000)^8*(x+1)/(((2*x)^1000)^8*(x+2))", "(x + 1)/(x + 2)"],
+    ["((2*x)^1000)^9*(x+1)/(((2*x)^1000)^9*(x^2-1))", "1/(x - 1)"],
+    ["((2*x)^1000)^9*(x+y)/(((2*x)^1000)^9*(x+2*y))", "(x + y)/(x + 2*y)"],
+    ["((2*x)^1000)^9*(3*x+3*y)/(((2*x)^1000)^9*(x+y))", "3"],
+  ]) {
+    assert.equal(Symbolic.toString(Symbolic.simplify(text, { maxSteps: 2_000_000 })), want, text);
+  }
+  // far longer ones without one are left alone: dividing them took 20 seconds that were not counted as steps
+  const long = "(((3*x)^1000)^200*y+1)/(((7*x)^1000)^200*z+1)";
+  assert.throws(() => Symbolic.simplify(long, { maxSteps: 100_000 }), StepLimitError);
+  const start = process.cpuUsage().user;
+  assert.equal(Symbolic.toString(Symbolic.simplify(long)), long.replaceAll("+", " + "));
+  const seconds = (process.cpuUsage().user - start) / 1e6;
+  assert.ok(seconds < 5, `${seconds} s`);
+  // below that limit, but with nothing in common: each step of the division took 85 microseconds
+  const apart = "(((29*y)^171)^8*y+((7*y)^171)^8+((31*y)^171)^8)/(z+2+x+y)";
+  const began = process.cpuUsage().user;
+  Symbolic.simplify(apart, { maxSteps: 200_000 });
+  assert.ok((process.cpuUsage().user - began) / 1e6 < 2);
   // a quotient of up to 400 terms is still found
   assert.equal(Symbolic.toString(Symbolic.simplify("(x^300-1)*(x-1)/(x-1)", { maxSteps: 2_000_000 })), "x^300 - 1");
   assert.equal(Symbolic.toString(Symbolic.simplify("((2*x)^1000)^50/((2*x)^1000)^50")), "1");
