@@ -591,11 +591,11 @@ export interface StepLimitOptions {
   /**
    * Stop with a {@link StepLimitError} after this many steps: a positive integer, or `Infinity`. Default: no limit.
    *
-   * A step is about one visit to one node of an expression, or one term of a polynomial, so the count depends on the
-   * input and the version of this package but not on the machine. It is not a time: the same input always stops at the
-   * same point, while a step takes from a few nanoseconds to around a microsecond. Counts can change between
-   * versions, so leave room. Reading the source text is not counted, nor is the depth of an expression limited: one nested thousands
-   * deep still overflows the stack with a `RangeError`.
+   * A step is about one visit to one node of an expression, or one term of a polynomial (more for a term with a long
+   * coefficient), so the count depends on the input and the version of this package but not on the machine. It is not a
+   * time: the same input always stops at the same point, while a step takes from a few nanoseconds to around a
+   * microsecond. Counts can change between versions, so leave room. Reading the source text is not counted, nor is the
+   * depth of an expression limited: one nested thousands deep still overflows the stack with a `RangeError`.
    */
   maxSteps?: number;
 }
@@ -4725,6 +4725,37 @@ const MAX_CONTENT_DIGITS = 10_000;
 
 const hexDigits = (n: bigint): number => n.toString(16).length;
 
+/**
+ * Count the steps of a greatest common divisor of integers with this many digits, which takes most of the time of an
+ * operation on long fractions. For two of up to 31 digits it is part of the step of the term.
+ */
+const tickGcd = (digitsA: number, digitsB: number): void => tick(Math.floor((digitsA * digitsB) / 1_000));
+
+// Arithmetic on coefficients, with the steps of reducing the result.
+
+function fractionAdd(a: Rational, b: Rational): Rational {
+  if (counting) {
+    const [below, otherBelow] = [hexDigits(a.denominator), hexDigits(b.denominator)];
+    const above = Math.max(hexDigits(a.numerator) + otherBelow, hexDigits(b.numerator) + below);
+    tickGcd(above, below + otherBelow);
+  }
+  return a.add(b);
+}
+
+function fractionMul(a: Rational, b: Rational): Rational {
+  if (counting) {
+    tickGcd(hexDigits(a.numerator) + hexDigits(b.numerator), hexDigits(a.denominator) + hexDigits(b.denominator));
+  }
+  return a.multiply(b);
+}
+
+function fractionDiv(a: Rational, b: Rational): Rational {
+  if (counting) {
+    tickGcd(hexDigits(a.numerator) + hexDigits(b.denominator), hexDigits(a.denominator) + hexDigits(b.numerator));
+  }
+  return a.divide(b);
+}
+
 class RatBail extends Error {}
 
 interface RatCtx {
@@ -4766,7 +4797,7 @@ function polyNormalize(terms: PolyTerm[]): Poly {
   for (const t of terms) {
     const k = expsKey(t.exps);
     const prev = byKey.get(k);
-    if (prev) byKey.set(k, { exps: prev.exps, c: prev.c.add(t.c) });
+    if (prev) byKey.set(k, { exps: prev.exps, c: fractionAdd(prev.c, t.c) });
     else byKey.set(k, { exps: t.exps, c: t.c });
   }
   const out = [...byKey.values()].filter((t) => !t.c.isZero());
@@ -4789,7 +4820,7 @@ function polyMul(a: Poly, b: Poly): Poly {
       tick(1 + n);
       const exps: number[] = [];
       for (let i = 0; i < n; i++) exps.push((x.exps[i] ?? 0) + (y.exps[i] ?? 0));
-      out.push({ exps, c: x.c.multiply(y.c) });
+      out.push({ exps, c: fractionMul(x.c, y.c) });
     }
   }
   return polyNormalize(out);
@@ -4824,7 +4855,7 @@ function polyDivMod(a: Poly, b: Poly): { q: Poly; r: Poly } {
       rem = rem.slice(1);
       continue;
     }
-    const qt: PolyTerm = { exps, c: t.c.divide(lead.c) };
+    const qt: PolyTerm = { exps, c: fractionDiv(t.c, lead.c) };
     if (Math.max(hexDigits(qt.c.numerator), hexDigits(qt.c.denominator)) > MAX_QUOTIENT_DIGITS) throw new RatBail();
     q.push(qt);
     // polyNormalize() refuses such a quotient in the end, but x^40000/(x - 3) would fill the memory first.
@@ -4846,7 +4877,7 @@ function polyAtoms(...ps: Poly[]): Set<number> {
 
 function polyMonic(p: Poly): Poly {
   const lead = p[0]?.c;
-  return lead ? p.map((t) => ({ exps: t.exps, c: t.c.divide(lead) })) : p;
+  return lead ? p.map((t) => ({ exps: t.exps, c: fractionDiv(t.c, lead) })) : p;
 }
 
 /** Monic GCD of two polynomials in one atom (Euclid); 1 when several atoms are involved. */
@@ -4998,6 +5029,7 @@ function toRatio(e: Expr, ctx: RatCtx): Ratio {
 }
 
 function bigGcd(a: bigint, b: bigint): bigint {
+  if (counting) tickGcd(hexDigits(a), hexDigits(b));
   let x = a < 0n ? -a : a;
   let y = b < 0n ? -b : b;
   while (y) [x, y] = [y, x % y];
@@ -5042,13 +5074,12 @@ const coefficientDigits = (p: Poly): number =>
 function cancelWithoutContent(n: Poly, d: Poly): Ratio | undefined {
   const digits = coefficientDigits(n) + coefficientDigits(d);
   if (digits <= MAX_QUOTIENT_DIGITS || digits > MAX_CONTENT_DIGITS) return undefined;
-  tick(Math.ceil(digits ** 2 / 400)); // the divisors of long integers take quadratic time
   const top = withoutContent(n);
   const bottom = withoutContent(d);
   if (coefficientDigits(top.rest) + coefficientDigits(bottom.rest) > MAX_QUOTIENT_DIGITS) return undefined;
   const reduced = cancelCommon(top.rest, bottom.rest);
   const factor = top.content.divide(bottom.content);
-  return { n: reduced.n.map((t) => ({ exps: t.exps, c: t.c.multiply(factor) })), d: reduced.d };
+  return { n: reduced.n.map((t) => ({ exps: t.exps, c: fractionMul(t.c, factor) })), d: reduced.d };
 }
 
 /** Cancel common factors, then scale to coprime integer coefficients with a positive denominator lead. */
@@ -5069,7 +5100,7 @@ function ratioReduce(r: Ratio): Ratio {
   }
   if (polyIsConst(d)) {
     const c = d[0].c;
-    return { n: n.map((t) => ({ exps: t.exps, c: t.c.divide(c) })), d: polyConst(Rational.One) };
+    return { n: n.map((t) => ({ exps: t.exps, c: fractionDiv(t.c, c) })), d: polyConst(Rational.One) };
   }
   // integer coefficients: multiply through by the lcm of the denominators, divide by the content
   let lcm = 1n;
@@ -5078,14 +5109,14 @@ function ratioReduce(r: Ratio): Ratio {
     lcm = (lcm / bigGcd(lcm, den)) * den;
   }
   const scale = new Rational(lcm);
-  n = n.map((t) => ({ exps: t.exps, c: t.c.multiply(scale) }));
-  d = d.map((t) => ({ exps: t.exps, c: t.c.multiply(scale) }));
+  n = n.map((t) => ({ exps: t.exps, c: fractionMul(t.c, scale) }));
+  d = d.map((t) => ({ exps: t.exps, c: fractionMul(t.c, scale) }));
   let content = 0n;
   for (const t of [...n, ...d]) content = bigGcd(content, t.c.numerator);
   if (content > 1n) {
     const inv = new Rational(1n, content);
-    n = n.map((t) => ({ exps: t.exps, c: t.c.multiply(inv) }));
-    d = d.map((t) => ({ exps: t.exps, c: t.c.multiply(inv) }));
+    n = n.map((t) => ({ exps: t.exps, c: fractionMul(t.c, inv) }));
+    d = d.map((t) => ({ exps: t.exps, c: fractionMul(t.c, inv) }));
   }
   if (d[0].c.sign < 0) {
     n = polyNeg(n);
