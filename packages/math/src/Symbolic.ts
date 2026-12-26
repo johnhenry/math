@@ -8,7 +8,7 @@ import { FUNC_DERIVATIVE_RULES } from "./differentiation-rules.ts";
 import { enclosingDouble, Interval } from "./Interval.ts";
 import { MatrixMath, rrefRank, SingularMatrixError, solveZeroingFree } from "./MatrixMath.ts";
 import { Numerical } from "./Numerical.ts";
-import { fromDecimalString, Rational } from "./Rational.ts";
+import { bgcd, fromDecimalString, gcdWork, Rational } from "./Rational.ts";
 import { compileShader, type ShaderOptions, type ShaderResult } from "./Shader.ts";
 import { SpecialFunctions } from "./SpecialFunctions.ts";
 import type { Structure } from "./Structure.ts";
@@ -185,6 +185,15 @@ function tick(n = 1): void {
   if (stepsLeft < 0) throw new StepLimitError(stepLimit);
 }
 
+/** `base.pow(k)`, which is one long call: stop before it when the greatest common divisors in it will not fit the budget. */
+function countedPow(base: Rational, k: number): Rational {
+  if (counting) {
+    const digits = Math.abs(k) * Math.min(hexDigits(base.numerator), hexDigits(base.denominator));
+    if (digits ** 2 / 1_000 > stepsLeft) throw new StepLimitError(stepLimit);
+  }
+  return base.pow(k);
+}
+
 /** Run `operation` with the budget of `options`, or with none. */
 function withStepLimit<T>(options: StepLimitOptions | undefined, operation: () => T): T {
   const maxSteps = options?.maxSteps;
@@ -195,10 +204,12 @@ function withStepLimit<T>(options: StepLimitOptions | undefined, operation: () =
   counting = maxSteps !== Number.POSITIVE_INFINITY;
   stepsLeft = maxSteps;
   stepLimit = maxSteps;
+  gcdWork.count = counting ? tick : undefined;
   try {
     return operation();
   } finally {
     counting = false;
+    gcdWork.count = undefined;
   }
 }
 
@@ -591,11 +602,11 @@ export interface StepLimitOptions {
   /**
    * Stop with a {@link StepLimitError} after this many steps: a positive integer, or `Infinity`. Default: no limit.
    *
-   * A step is about one visit to one node of an expression, or one term of a polynomial, so the count depends on the
-   * input and the version of this package but not on the machine. It is not a time: the same input always stops at the
-   * same point, while a step takes from a few nanoseconds to around a microsecond. Counts can change between
-   * versions, so leave room. Reading the source text is not counted, nor is the depth of an expression limited: one nested thousands
-   * deep still overflows the stack with a `RangeError`.
+   * A step is about one visit to one node of an expression, or one term of a polynomial (more for a term whose
+   * coefficient is a long fraction), so the count depends on the input and the version of this package but not on the
+   * machine. It is not a time: the same input always stops at the same point, while a step takes from a few nanoseconds
+   * to around a microsecond. Counts can change between versions, so leave room. Reading the source text is not counted,
+   * nor is the depth of an expression limited: one nested thousands deep still overflows the stack with a `RangeError`.
    */
   maxSteps?: number;
 }
@@ -1739,7 +1750,7 @@ function foldExact(e: Expr, l: Coeff, r: Coeff): Coeff | null {
       if (r.denominator !== 1n) return null;
       if (l.abs().equals(Rational.One)) return l.sign > 0 || r.numerator % 2n === 0n ? Rational.One : l;
       if (r.abs().compare(new Rational(MAX_EXACT_EXPONENT)) > 0) return null;
-      return l.isZero() && r.sign < 0 ? null : l.pow(Number(r.numerator));
+      return l.isZero() && r.sign < 0 ? null : countedPow(l, Number(r.numerator));
     }
     case "call2": {
       if (typeof l === "number" || typeof r === "number") {
@@ -4909,7 +4920,7 @@ function ratioPow(a: Ratio, n: number): Ratio {
       if (digits > MAX_COEFFICIENT_DIGITS) throw new RatBail();
       tick(digits);
     }
-    const mono = (t: PolyTerm): PolyTerm => ({ exps: t.exps.map((e) => e * k), c: t.c.pow(k) });
+    const mono = (t: PolyTerm): PolyTerm => ({ exps: t.exps.map((e) => e * k), c: countedPow(t.c, k) });
     result = { n: [mono(a.n[0])], d: [mono(a.d[0])] };
   } else {
     result = ratioFromPoly(polyConst(Rational.One));
@@ -4997,13 +5008,6 @@ function toRatio(e: Expr, ctx: RatCtx): Ratio {
   }
 }
 
-function bigGcd(a: bigint, b: bigint): bigint {
-  let x = a < 0n ? -a : a;
-  let y = b < 0n ? -b : b;
-  while (y) [x, y] = [y, x % y];
-  return x;
-}
-
 /** Cancel the greatest common divisor of two polynomials without a common monomial factor. */
 function cancelCommon(n: Poly, d: Poly): Ratio {
   if (polyIsConst(d)) return { n, d };
@@ -5022,8 +5026,8 @@ function withoutContent(p: Poly): { rest: Poly; content: Rational } {
   let numerator = 0n;
   let denominator = 0n;
   for (const { c } of p) {
-    numerator = bigGcd(numerator, c.numerator);
-    denominator = bigGcd(denominator, c.denominator);
+    numerator = bgcd(numerator, c.numerator);
+    denominator = bgcd(denominator, c.denominator);
   }
   const rest = p.map(({ exps, c }) => ({
     exps,
@@ -5042,7 +5046,6 @@ const coefficientDigits = (p: Poly): number =>
 function cancelWithoutContent(n: Poly, d: Poly): Ratio | undefined {
   const digits = coefficientDigits(n) + coefficientDigits(d);
   if (digits <= MAX_QUOTIENT_DIGITS || digits > MAX_CONTENT_DIGITS) return undefined;
-  tick(Math.ceil(digits ** 2 / 400)); // the divisors of long integers take quadratic time
   const top = withoutContent(n);
   const bottom = withoutContent(d);
   if (coefficientDigits(top.rest) + coefficientDigits(bottom.rest) > MAX_QUOTIENT_DIGITS) return undefined;
@@ -5075,13 +5078,13 @@ function ratioReduce(r: Ratio): Ratio {
   let lcm = 1n;
   for (const t of [...n, ...d]) {
     const den = t.c.denominator;
-    lcm = (lcm / bigGcd(lcm, den)) * den;
+    lcm = (lcm / bgcd(lcm, den)) * den;
   }
   const scale = new Rational(lcm);
   n = n.map((t) => ({ exps: t.exps, c: t.c.multiply(scale) }));
   d = d.map((t) => ({ exps: t.exps, c: t.c.multiply(scale) }));
   let content = 0n;
-  for (const t of [...n, ...d]) content = bigGcd(content, t.c.numerator);
+  for (const t of [...n, ...d]) content = bgcd(content, t.c.numerator);
   if (content > 1n) {
     const inv = new Rational(1n, content);
     n = n.map((t) => ({ exps: t.exps, c: t.c.multiply(inv) }));
@@ -5568,9 +5571,9 @@ function factorExact(e: Expr, variable: string): Expr {
 
   // scale * rest, where `rest` has coprime integer coefficients and a positive lead
   let denominator = 1n;
-  for (const c of coeffs) denominator = (denominator / bigGcd(denominator, c.denominator)) * c.denominator;
+  for (const c of coeffs) denominator = (denominator / bgcd(denominator, c.denominator)) * c.denominator;
   let rest = coeffs.map((c) => (c.numerator * denominator) / c.denominator);
-  let content = rest.reduce((g, c) => bigGcd(g, c), 0n);
+  let content = rest.reduce((g, c) => bgcd(g, c), 0n);
   if (lead.sign < 0) content = -content;
   rest = rest.map((c) => c / content);
   let scale = new Rational(content, denominator);
