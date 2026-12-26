@@ -1,5 +1,15 @@
 # @johnhenry/math
 
+## 0.6.0
+
+### Minor Changes
+
+- 5e50224: `MatrixMath.svd(A, { thin: true })` returns only the first `min(m, n)` terms of the decomposition of an `m x n` matrix: `U` is `m x k`, `S` has `k` values and `V` is `n x k`, with `k = min(m, n)`. They are the same numbers as in the full result, and `A` is still `U·Σ·Vᵀ`. For a matrix with many more columns than rows this is much faster, because the full `V` is an `n x n` matrix. The default is unchanged. New exported type: `SVDOptions`.
+
+### Patch Changes
+
+- 5e50224: `MatrixMath.rank` is fast again for a large matrix of full rank. It first makes a quick check that settles most such matrices, and computes the singular values only when the check does not. Results are unchanged, except for a matrix with columns of only a few times `5e-324` next to much larger ones, where the rank could be too low. A large matrix that does not have full rank takes as long as before. `MatrixMath.spectralNorm` of a matrix with many more columns than rows no longer builds the full `V`.
+
 ## 0.5.1
 
 ### Patch Changes

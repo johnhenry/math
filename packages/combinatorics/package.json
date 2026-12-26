@@ -96,7 +96,7 @@
   "author": "John Henry",
   "license": "MIT",
   "devDependencies": {
-    "@johnhenry/math": "^0.5.0",
+    "@johnhenry/math": "^0.6.0",
     "@types/node": "^22.10.0",
     "fast-check": "^4.8.0",
     "typescript": "^5.9.0"
