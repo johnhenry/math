@@ -244,8 +244,8 @@ If the budget runs out inside an interval, that interval is left unrefined and t
 - `sampleImplicit(f(x, y), xDomain, yDomain, { grid, level })`: marching squares, saddle cells settled by the
   centre value. Segments come back as `Samples` rows: two endpoints then a `NaN` row per segment, so
   `runsOf` gives one run per segment. Cells with a non-finite corner are skipped.
-- `sampleImplicitRobust(expr, xDomain, yDomain, { depth, variables, params, ...budget })` (in `/expr`, needs an
-  `@johnhenry/math` that has `Symbolic.evaluateInterval`): `expr = 0` by quartering the window and dropping each piece
+- `sampleImplicitRobust(expr, xDomain, yDomain, { depth, variables, params, ...budget })` (in `/expr`, needs
+  `@johnhenry/math` 0.5.0 or later): `expr = 0` by quartering the window and dropping each piece
   that interval arithmetic proves has no zero. It finds what the plain grid steps over: a feature thinner than a cell
   keeps its cell, and a place where the expression may be zero without changing sign (`x^2 + y^2 = 0`,
   `(x^2 + y^2 - 4)^2 = 0`) comes back in `dots`, separate from `segments`. A dot means "not excluded": raise `depth`

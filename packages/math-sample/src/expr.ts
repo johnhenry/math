@@ -80,6 +80,9 @@ export interface RobustImplicitCurve extends ImplicitCurve {
  * with the cells of the last halving that was finished. `maxCells` counts interval evaluations; up to four plain
  * evaluations per remaining cell come on top.
  *
+ * Needs `@johnhenry/math` 0.5.0 or later. The peer range starts lower because the rest of the package does not.
+ *
+ * @throws {Error} when the installed `@johnhenry/math` is older than 0.5.0.
  * @throws {RangeError} when more than 2^22 cells are left, which needs `depth` 12 and an expression that cannot be
  *   bounded, or is zero, on more than a quarter of the window. For a function with no interval form (`tan`, ...) every
  *   cell is left, so without a budget that is reported at once.
@@ -91,7 +94,9 @@ export function sampleImplicitRobust(
   options: RobustImplicitOptions = {},
 ): RobustImplicitCurve {
   if (typeof Symbolic.evaluateInterval !== "function")
-    throw new Error("sampleImplicitRobust needs a version of @johnhenry/math that has Symbolic.evaluateInterval");
+    throw new Error(
+      "sampleImplicitRobust needs @johnhenry/math 0.5.0 or later (Symbolic.evaluateInterval); the installed version is older",
+    );
   const depth = options.depth ?? 8;
   assertCount("depth", depth, 1);
   if (depth > 12) throw new RangeError(`depth must be at most 12, got ${depth}`);
