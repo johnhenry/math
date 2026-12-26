@@ -2031,6 +2031,23 @@ test("simplify with { exact: true } does not double its work with each level of 
   }
 });
 
+test("simplify does not double its work with each level of nested divisions (issue #222)", () => {
+  const levels: [string, (inner: string) => string][] = [
+    ["by a constant", (t) => `sin(${t}/3)`],
+    ["by two constants", (t) => `sin(${t}/3/7)`],
+    ["in a denominator", (t) => `sin(1/(${t}/3))`],
+    ["by constants without an exact product", (t) => `sin(${t}/1234567891/1234567891)`],
+  ];
+  for (const [name, level] of levels) {
+    let text = "x";
+    for (let i = 0; i < 30; i++) text = level(text);
+    for (const exact of [false, true]) {
+      // at most about 15,000 steps; at 16 levels it was 700,000 to 3 million
+      assert.doesNotThrow(() => Symbolic.simplify(text, { exact, maxSteps: 50_000 }), `${name}, exact: ${exact}`);
+    }
+  }
+});
+
 test("simplify with { exact: true } keeps a large integer beside a constant that overflows with it", () => {
   const text = "10000000000*(10000000000*x)*(1e+300*y)";
   assert.equal(exactText(text), text); // threw an internal error
