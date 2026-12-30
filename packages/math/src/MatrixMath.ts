@@ -137,19 +137,23 @@ function scaledColumns(a: number[][]): { scale: number; columns: number[][] } {
  * `sigma_min(B) / sqrt(n) * Σ c[i] * |v[k][i]|`. It is not negligible when `sigma_min(B) / sqrt(n)` is above
  * `m * EPSILON`. With `B = QR`, `sigma_min(B)` is at least `1 / ‖R⁻¹‖` in the Frobenius norm. The factor 16 leaves room
  * for the rounding errors of both computations.
+ *
+ * With `byRowsToo`, the same must hold for {@link countSingular}, which also compares the values with the rows. Those
+ * errors are at most `m * EPSILON` times the size of the whole matrix, so `sigma_min(a)` itself has to be above that.
  */
-function clearlyFullRank(a: number[][]): boolean {
+function clearlyFullRank(a: number[][], byRowsToo = false): boolean {
   const m = a.length;
   const n = a[0].length;
   const q = scaledColumns(a).columns;
   const limit = 1 / (16 * m * ROUNDING * Math.sqrt(n)); // for the norm of the inverse
   const inverse: number[][] = []; // `inverse[k]` is column k of R⁻¹, which has k + 1 entries
+  const sizes = q.map(norm2);
   let sum = 0;
+  let unscaledSum = 0; // the same for `a` itself, whose columns keep their lengths
   for (let k = 0; k < n; k++) {
     const x = q[k];
-    const size = norm2(x);
-    if (size === 0) return false;
-    for (let i = 0; i < m; i++) x[i] /= size;
+    if (sizes[k] === 0) return false;
+    for (let i = 0; i < m; i++) x[i] /= sizes[k];
     // modified Gram-Schmidt: subtract from `x` its component along each earlier column
     const column: number[] = new Array(k + 1).fill(0);
     for (let j = 0; j < k; j++) {
@@ -165,12 +169,13 @@ function clearlyFullRank(a: number[][]): boolean {
     for (let i = 0; i <= k; i++) {
       column[i] /= rest;
       sum += column[i] * column[i];
+      unscaledSum += (column[i] / sizes[i]) ** 2;
     }
     if (!(Math.sqrt(sum) < limit)) return false; // also when `rest` is 0
     for (let i = 0; i < m; i++) x[i] /= rest;
     inverse.push(column);
   }
-  return true;
+  return !byRowsToo || Math.sqrt(unscaledSum) * norm2(sizes) < limit;
 }
 
 const MAX_SCALING_ROUNDS = 20;
@@ -315,6 +320,22 @@ function jacobiSvd(a: number[][]): Singular {
     left: order.map((k) => w[k].map((x) => (negligible[k] ? 0 : x / norms[k]))),
     right: order.map((k) => v[k]),
   };
+}
+
+/**
+ * How many singular values of `a` are larger than their possible rounding error. Needs `m >= n` and finite entries.
+ *
+ * {@link jacobiSvd} compares each value with the columns that it was combined from. With `byRowsToo`, it is also compared
+ * with the rows in the same way (`σ · right = Σ left[i] · row i`), so that a value which is only left over from rows that
+ * cancel does not count either. Internal: not exported from the package.
+ */
+export function countSingular(a: number[][], byRowsToo: boolean): number {
+  const { scale, values, negligible, left } = jacobiSvd(a);
+  const sizes = byRowsToo ? a.map((row) => norm2(row.map((x) => x / scale))) : [];
+  return values.filter((value, k) => {
+    const terms = sizes.reduce((sum, size, i) => sum + Math.abs(left[k][i]) * size, 0);
+    return value > 0 && !negligible[k] && value > a.length * ROUNDING * terms;
+  }).length;
 }
 
 /** The thin SVD of a matrix of any shape. Everything is `NaN` when an entry is not finite. */
@@ -516,6 +537,15 @@ export interface EigenResult {
   vectors: Mat;
 }
 
+/** Options for {@link MatrixMath.rank}. */
+export interface RankOptions {
+  /**
+   * Bring all rows and columns to a similar size first. For data whose rows or columns are in very different units, but not
+   * for a matrix that was itself computed. Default `false`.
+   */
+  scale?: boolean;
+}
+
 /** Options for {@link MatrixMath.svd}. */
 export interface SVDOptions {
   /** For a matrix with more columns than rows, leave out the terms beyond the number of rows. Default `false`. */
@@ -620,31 +650,34 @@ export class MatrixMath {
   }
 
   /**
-   * The number of independent rows of `A`, whatever the units of its rows and columns: each is first multiplied by a power
-   * of two that brings its entries near 1, which is exact.
-   *
-   * {@link MatrixMath.pseudoInverse} and {@link MatrixMath.conditionNumber} do not do that, because their results depend on
-   * the scales, so they can disagree with the rank: `[[1, 1], [0, 1e-20]]` has rank 2, but its condition number is
-   * `Infinity` and its pseudo-inverse is that of a matrix of rank 1, `[[0.5, 0], [0.5, 0]]`.
-   *
-   * A row that should be 0 but holds rounding errors looks just like a row in a small unit, and counts. So take the rank of
-   * the original data and not of a computed matrix: the `U` that {@link MatrixMath.lu} gives for a matrix of rank 2 can have
-   * a last row of `1e-16`s and then has rank 3. To judge such a matrix against its largest entry, count the values of
-   * {@link MatrixMath.svd} above a threshold of your own.
-   *
    * Rank of a matrix: the number of singular values larger than their possible rounding error. The test does not depend
    * on the scale of the matrix. It is 0 when an entry is not finite. ({@link MatrixMath.rref} and {@link MatrixMath.nullSpace} use
    * thresholds of their own, `1e-12` and `1e-9` times the largest entry, and can disagree with it for a matrix that is
    * nearly singular or has rows of very different size.)
+   *
+   * A matrix and its transpose have the same rank: a value has to stand out from the rounding errors of the rows as well
+   * as from those of the columns. {@link MatrixMath.pseudoInverse} and {@link MatrixMath.conditionNumber} look at one side
+   * only, so they can disagree: `[[1, 0], [1, 1e-20]]` has rank 1, but a finite condition number of about `2e20`.
+   *
+   * **Different units.** A row or column that is much smaller than the others, by a factor of about `1e15` or more, can
+   * look like a rounding error: `[[1, 1], [0, 1e-20]]` has rank 1. If it is small only because of its unit, use
+   * `{ scale: true }`: every row and column is first multiplied by a power of two that brings its entries near 1, which is
+   * exact, and the rank is 2.
+   *
+   * Do not use `scale` for a matrix that was itself computed, by {@link MatrixMath.lu}, {@link MatrixMath.qr} or another
+   * elimination: where a row should be 0 it can hold rounding errors, which then count as a row. The `U` of a matrix of
+   * rank 2 can have a last row of `1e-16`s; its rank is 2, and 3 with `scale`.
    */
-  static rank(A: MatrixInput): number {
+  static rank(A: MatrixInput, options?: RankOptions): number {
     const a = raw(A);
     const tall = a.length >= a[0].length ? a : transposeRaw(a);
+    const n = tall[0].length;
     if (!tall.every((row) => row.every(Number.isFinite))) return 0;
-    const scaled = equilibrated(tall);
-    if (clearlyFullRank(scaled)) return scaled[0].length;
-    const { values, negligible } = singular(scaled);
-    return values.filter((value, k) => value > 0 && !negligible[k]).length;
+    const byColumns = (M: number[][]) => (clearlyFullRank(M) ? n : countSingular(M, false));
+    if (options?.scale) return byColumns(equilibrated(tall));
+    if (clearlyFullRank(tall, true)) return n;
+    // A square matrix is judged in both directions, so that it has the same rank as its transpose.
+    return tall.length === n ? Math.min(byColumns(tall), byColumns(transposeRaw(tall))) : countSingular(tall, true);
   }
 
   /**

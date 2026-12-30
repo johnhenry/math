@@ -95,6 +95,7 @@ export {
   type LUResult,
   MatrixMath,
   type QRResult,
+  type RankOptions,
   SingularMatrixError,
   type SVDOptions,
   type SVDResult,

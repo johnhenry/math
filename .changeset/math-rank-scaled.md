@@ -2,7 +2,7 @@
 "@johnhenry/math": minor
 ---
 
-`MatrixMath.rank` brings all rows and columns to a similar size first (by powers of two, which is exact), so rows and columns in very different units no longer make it too low: `rank([[1, 1], [0, 1e-20]])` is 2 and was 1. **Two things to know:**
+`MatrixMath.rank` has an option for rows and columns in very different units, and gives a matrix and its transpose the same rank.
 
-- It can now disagree with `MatrixMath.pseudoInverse` and `MatrixMath.conditionNumber`, which do not scale. For this matrix the condition number is `Infinity`, and the pseudo-inverse is that of a matrix of rank 1.
-- A row or column that should be 0 but holds rounding errors now counts, because it looks just like one in a small unit. The `U` of `MatrixMath.lu` for a matrix of rank 2 can have a last row of `1e-16`s, and then has rank 3. Take the rank of the original matrix, or count the values of `MatrixMath.svd` above a threshold of your own.
+- **`rank(A, { scale: true })`** brings all rows and columns to a similar size first, by powers of two, which is exact: `rank([[1, 1], [0, 1e-20]], { scale: true })` is 2, and 1 without it. Do not use it for a matrix that was itself computed, by `lu`, `qr` or another elimination: a row that holds only rounding errors then counts, so the rank comes out too high.
+- **The default now looks at the rows as well as at the columns**, and takes the smaller rank. This corrects matrices such as the transposed `U` of `MatrixMath.lu`, whose rank was too high almost every time when the original matrix had a lower rank. **A few results change:** `[[1, 0], [1, 1e-20]]` has rank 1 and had 2, like its transpose always did. `pseudoInverse` and `conditionNumber` still look at one side only, so they can disagree with `rank` for such a matrix. A square matrix of lower rank takes about twice as long.

@@ -101,14 +101,22 @@ MatrixMath.svd(A, { thin: true }); // only the first min(rows, columns) columns 
 MatrixMath.rank(A); // => 3
 MatrixMath.conditionNumber(A); // largest over smallest singular value; Infinity when the matrix is singular to working precision
 
-// `rank` brings rows and columns to a similar size first, `conditionNumber` and `pseudoInverse` do not. So they can disagree:
+// Rows or columns in very different units: a tiny one looks like a rounding error, unless you ask for scaling.
 const units = [
   [1, 1],
   [0, 1e-20],
 ];
-MatrixMath.rank(units); // => 2
-MatrixMath.conditionNumber(units); // Infinity
-// A row of rounding errors counts as well: take the rank of the original matrix, not of one that was computed from it.
+MatrixMath.rank(units); // => 1
+MatrixMath.rank(units, { scale: true }); // => 2
+
+// Not for a matrix that was computed: here the last row of U holds only rounding errors, and would count.
+const U = MatrixMath.lu([
+  [0.1, 0.2, 0.3],
+  [0.4, 0.5, 0.6],
+  [0.7, 0.8, 0.9],
+]).U;
+MatrixMath.rank(U); // => 2
+MatrixMath.rank(U, { scale: true }); // => 3
 ```
 
 See [`test/MatrixMath.test.ts`](../test/MatrixMath.test.ts).
