@@ -1022,3 +1022,53 @@ test("#210 the thin svd and the spectral norm of a very wide matrix are quick", 
   assert.deepEqual([V.length, (V[0] as unknown as number[]).length], [3000, 2]);
   assert.equal(MatrixMath.spectralNorm(wide), S[0]);
 });
+
+test("#236 rref and nullSpace do not depend on the scale of the matrix", () => {
+  // was [[1, 0], [0, 1]]: every entry was below the fixed threshold
+  const tiny = [
+    [1e-20, 0],
+    [0, 2e-20],
+  ];
+  assert.deepEqual(rawM(MatrixMath.nullSpace(tiny)), [[0, 0]]);
+  assert.deepEqual(rawM(MatrixMath.rref(tiny)), [
+    [1, 0],
+    [0, 1],
+  ]);
+  const matrices = [
+    [
+      [1, 2, 3],
+      [2, 4, 6],
+      [1, 1, 1],
+    ],
+    [
+      [0.1, 0.2, 0.3],
+      [0.4, 0.5, 0.6],
+      [0.7, 0.8, 0.9],
+    ],
+    [[0, 3, 0, 5]],
+    [[2], [4], [7]],
+    // rank 3, but the rounding errors of the elimination were above the fixed threshold: it gave only zeros
+    [
+      [28, 31, -28, 16],
+      [33, 19, -3, 10],
+      [20, 8, 4, 4],
+      [-2, 14, -10, 30],
+    ],
+  ];
+  for (const A of matrices) {
+    const basis = rawM(MatrixMath.nullSpace(A));
+    const reduced = rawM(MatrixMath.rref(A));
+    const size = Math.max(...A.flat().map(Math.abs));
+    const zero = basis.every((v) => v.every((x) => x === 0));
+    assert.equal(zero ? 0 : basis.length, A[0].length - MatrixMath.rank(A), JSON.stringify(A));
+    for (const v of basis)
+      for (const row of A) assert.ok(Math.abs(row.reduce((s, x, j) => s + x * v[j], 0)) < 1e-9 * size);
+    // a power of two changes no digit, so the results are the same to the last bit
+    for (const e of [-1000, -70, -40, 1, 40, 900]) {
+      assert.deepEqual(rawM(MatrixMath.nullSpace(times(A, 2 ** e))), basis, `2^${e}`);
+      assert.deepEqual(rawM(MatrixMath.rref(times(A, 2 ** e))), reduced, `2^${e}`);
+    }
+  }
+  assert.deepEqual(rawM(MatrixMath.nullSpace([[0, 0]])), identityOf(2));
+  assert.deepEqual(rawM(MatrixMath.rref([[0, 0]])), [[0, 0]]);
+});
