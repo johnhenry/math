@@ -99,7 +99,16 @@ MatrixMath.leastSquares(A, [1, 2, 3]); // by QR; a column that depends on the on
 MatrixMath.svd(A); // { U, S, V }, S descending
 MatrixMath.svd(A, { thin: true }); // only the first min(rows, columns) columns of U and V; much faster for a long matrix
 MatrixMath.rank(A); // => 3
-MatrixMath.conditionNumber(A); // largest over smallest singular value; Infinity when the rank is not full
+MatrixMath.conditionNumber(A); // largest over smallest singular value; Infinity when the matrix is singular to working precision
+
+// `rank` brings rows and columns to a similar size first, `conditionNumber` and `pseudoInverse` do not. So they can disagree:
+const units = [
+  [1, 1],
+  [0, 1e-20],
+];
+MatrixMath.rank(units); // => 2
+MatrixMath.conditionNumber(units); // Infinity
+// A row of rounding errors counts as well: take the rank of the original matrix, not of one that was computed from it.
 ```
 
 See [`test/MatrixMath.test.ts`](../test/MatrixMath.test.ts).

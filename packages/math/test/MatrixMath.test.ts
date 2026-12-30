@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MatrixMath, SingularMatrixError } from "../src/MatrixMath.ts";
+import { equilibrated, MatrixMath, SingularMatrixError } from "../src/MatrixMath.ts";
 import { Vector } from "../src/Vector.ts";
 
 const mat = (rows: number[][]) => Vector.fromArray(rows.map((r) => Vector.fromArray(r)));
@@ -851,6 +851,83 @@ test("#191 an entry that is not finite makes the results NaN", () => {
   }
 });
 
+test("#210 rank does not depend on the scale of single rows and columns", () => {
+  let seed = 11;
+  const random = () => {
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647;
+  };
+  const integer = (range: number) => Math.floor(random() * (2 * range + 1)) - range;
+  for (const [range, spread] of [
+    [9, 30],
+    [9, 300],
+    [3, 300],
+    [1, 30], // many zeros
+  ]) {
+    for (let t = 0; t < 1000; t++) {
+      const m = 1 + (t % 6);
+      const n = 1 + (Math.floor(t / 6) % 6);
+      const A = Array.from({ length: m }, () => Array.from({ length: n }, () => integer(range)));
+      if (m > 2 && t % 3 === 0) A[m - 1] = A[0].map((x, j) => 2 * x - A[1][j]); // lower the rank
+      const rows = A.map(() => 2 ** integer(spread));
+      const columns = A[0].map(() => 2 ** integer(spread));
+      const scaled = A.map((row, i) => row.map((x, j) => x * rows[i] * columns[j]));
+      assert.equal(MatrixMath.rank(scaled), exactRank(A), JSON.stringify(scaled)); // was wrong for up to two thirds
+    }
+  }
+  // a long chain, where the scale of one row says little about that of a row far away
+  const chain = identityOf(40).map((row, i) =>
+    row.map((x, j) => (x || j === i + 1 ? 2 ** (((i * 37 + j * 53) % 599) - 299) : 0)),
+  );
+  assert.equal(MatrixMath.rank(chain), 40);
+  // over the whole range of a double: no factor in between may overflow or become 0
+  assert.equal(
+    MatrixMath.rank([
+      [1e300, 1e-300],
+      [1e300, 2e-300],
+    ]),
+    2,
+  );
+  assert.equal(
+    MatrixMath.rank([
+      [Number.MAX_VALUE, 0, 0],
+      [0, Number.MIN_VALUE, 0],
+      [0, 0, 0],
+    ]),
+    2,
+  );
+});
+
+test("#210 rank can disagree with pseudoInverse and conditionNumber, as documented", () => {
+  const A = [
+    [1, 1],
+    [0, 1e-20],
+  ];
+  assert.equal(MatrixMath.rank(A), 2); // was 1
+  assert.equal(MatrixMath.conditionNumber(A), Number.POSITIVE_INFINITY);
+  assert.ok(
+    closeM(
+      rawM(MatrixMath.pseudoInverse(A)),
+      [
+        [0.5, 0],
+        [0.5, 0],
+      ],
+      1e-15,
+    ),
+  );
+  // rounding errors in place of a row of zeros count as a row
+  const B = [
+    [1, 2, 3],
+    [4, 5, 6],
+    [7, 8, 10 - 1],
+  ].map((row) => row.map((x) => x / 10));
+  assert.equal(MatrixMath.rank(B), 2);
+  const U = rawM(MatrixMath.lu(B).U);
+  const residue = Math.max(...U[2].map(Math.abs));
+  assert.ok(residue > 0 && residue < 1e-15, String(residue));
+  assert.equal(MatrixMath.rank(U), 3); // was 2
+});
+
 test("#210 rank of a large matrix of full rank does not need the SVD", () => {
   // Compared with `conditionNumber`, which is the SVD.
   let seed = 1;
@@ -874,7 +951,9 @@ test("#210 rank of a large matrix of full rank does not need the SVD", () => {
 });
 
 test("#210 the quick check of rank agrees with the SVD", () => {
-  // `conditionNumber` is `Infinity` exactly where the SVD does not find full rank.
+  // `conditionNumber` is `Infinity` exactly where the SVD does not find full rank. It does not scale, so do that first.
+  const svdFindsFullRank = (A: number[][]) =>
+    MatrixMath.conditionNumber(equilibrated(A.length >= A[0].length ? A : flip(A))) !== Number.POSITIVE_INFINITY;
   let seed = 7;
   const random = () => {
     seed = (seed * 48271) % 2147483647;
@@ -890,14 +969,14 @@ test("#210 the quick check of rank agrees with the SVD", () => {
     if (m >= n) for (const row of A) row[n - 1] = (n > 2 ? row[1] : 0) - 3 * row[0] + noise * random();
     else A[m - 1] = A[0].map((x, j) => (m > 2 ? A[1][j] : 0) - 3 * x + noise * random());
     const scaled = t % 2 ? A : A.map((row) => row.map((x, j) => x * 10 ** ((j * 7) % 20)));
-    const full = MatrixMath.conditionNumber(scaled) !== Number.POSITIVE_INFINITY;
+    const full = svdFindsFullRank(scaled);
     assert.equal(MatrixMath.rank(scaled) === Math.min(m, n), full, JSON.stringify(scaled));
     counts[full ? "full" : "deficient"]++;
   }
   assert.ok(counts.full > 500 && counts.deficient > 500, JSON.stringify(counts));
   for (let n = 8; n <= 14; n++) {
     const hilbert = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => 1 / (i + j + 1)));
-    const deficient = MatrixMath.conditionNumber(hilbert) === Number.POSITIVE_INFINITY;
+    const deficient = !svdFindsFullRank(hilbert);
     assert.equal(MatrixMath.rank(hilbert) < n, deficient, `Hilbert ${n}`);
   }
 });

@@ -169,6 +169,69 @@ function clearlyFullRank(a: number[][]): boolean {
   return true;
 }
 
+const MAX_SCALING_ROUNDS = 20;
+
+/**
+ * `a` with every row and column multiplied by a power of two, chosen so that the entries come as close to 1 as they can
+ * together. That is exact and does not change the rank, and the result is the same whatever powers of two the rows and
+ * columns of `a` were multiplied by before. Needs finite entries. Internal: not exported from the package.
+ *
+ * It works on `log2|a[i][j]|`, from which row `i` takes `rows[i]` and column `j` takes `columns[j]`. A walk from entry to
+ * entry gives values that make each new row and column fit the one it was reached from, so they follow any scaling of `a`
+ * at once. Then rows and columns take turns to subtract their mean, which settles in one round when there are no zeros.
+ */
+export function equilibrated(a: number[][]): number[][] {
+  const logs = a.map((row) => row.map((x) => Math.log2(Math.abs(x)))); // -Infinity for a 0, which has no say
+  const rows: number[] = a.map(() => Number.NaN);
+  const columns: number[] = a[0].map(() => Number.NaN);
+  for (let start = 0; start < rows.length; start++) {
+    if (!Number.isNaN(rows[start])) continue;
+    rows[start] = 0;
+    const queue: [number, boolean][] = [[start, true]];
+    for (const [k, isRow] of queue) {
+      const others = isRow ? columns : rows;
+      others.forEach((known, other) => {
+        const log = isRow ? logs[k][other] : logs[other][k];
+        if (!Number.isNaN(known) || log === Number.NEGATIVE_INFINITY) return;
+        others[other] = log - (isRow ? rows : columns)[k];
+        queue.push([other, !isRow]);
+      });
+    }
+  }
+  /** Set `to[k]` to the mean of `log(k, other) - from[other]`, and return the largest change. */
+  const balance = (to: number[], from: number[], log: (k: number, other: number) => number): number => {
+    let change = 0;
+    for (let k = 0; k < to.length; k++) {
+      let sum = 0;
+      let count = 0;
+      for (let other = 0; other < from.length; other++) {
+        if (log(k, other) === Number.NEGATIVE_INFINITY) continue;
+        sum += log(k, other) - from[other];
+        count++;
+      }
+      const mean = count ? sum / count : 0;
+      change = Math.max(change, Math.abs(mean - to[k]));
+      to[k] = mean;
+    }
+    return change;
+  };
+  columns.forEach((c, j) => {
+    if (Number.isNaN(c)) columns[j] = 0; // a column of zeros
+  });
+  for (let round = 0; round < MAX_SCALING_ROUNDS; round++) {
+    const change = balance(rows, columns, (i, j) => logs[i][j]);
+    const changeOfColumns = balance(columns, rows, (j, i) => logs[i][j]);
+    if (change < 0.1 && changeOfColumns < 0.1) break;
+  }
+  return a.map((row, i) =>
+    row.map((x, j) => {
+      const e = -Math.round(rows[i]) - Math.round(columns[j]);
+      const half = Math.trunc(e / 2); // `2 ** e` itself can be out of range
+      return x * 2 ** half * 2 ** (e - half);
+    }),
+  );
+}
+
 /** The thin SVD by columns: `a = scale · Σ values[k] · left[k] · right[k]ᵀ` with `min(m, n)` terms, `values` descending. */
 interface Singular {
   /** A power of two. The singular values are `scale * values[k]`, which can be too large for a double. */
@@ -534,6 +597,18 @@ export class MatrixMath {
   }
 
   /**
+   * The number of independent rows of `A`, whatever the units of its rows and columns: each is first multiplied by a power
+   * of two that brings its entries near 1, which is exact.
+   *
+   * {@link MatrixMath.pseudoInverse} and {@link MatrixMath.conditionNumber} do not do that, because their results depend on
+   * the scales, so they can disagree with the rank: `[[1, 1], [0, 1e-20]]` has rank 2, but its condition number is
+   * `Infinity` and its pseudo-inverse is that of a matrix of rank 1, `[[0.5, 0], [0.5, 0]]`.
+   *
+   * A row that should be 0 but holds rounding errors looks just like a row in a small unit, and counts. So take the rank of
+   * the original data and not of a computed matrix: the `U` that {@link MatrixMath.lu} gives for a matrix of rank 2 can have
+   * a last row of `1e-16`s and then has rank 3. To judge such a matrix against its largest entry, count the values of
+   * {@link MatrixMath.svd} above a threshold of your own.
+   *
    * Rank of a matrix: the number of singular values larger than their possible rounding error. The test does not depend
    * on the scale of the matrix. It is 0 when an entry is not finite. ({@link MatrixMath.rref} and {@link MatrixMath.nullSpace} still use a fixed threshold,
    * `1e-12`, and can disagree with it for a matrix of very small numbers or one that is nearly singular.)
@@ -541,8 +616,10 @@ export class MatrixMath {
   static rank(A: MatrixInput): number {
     const a = raw(A);
     const tall = a.length >= a[0].length ? a : transposeRaw(a);
-    if (tall.every((row) => row.every(Number.isFinite)) && clearlyFullRank(tall)) return tall[0].length;
-    const { values, negligible } = singular(a);
+    if (!tall.every((row) => row.every(Number.isFinite))) return 0;
+    const scaled = equilibrated(tall);
+    if (clearlyFullRank(scaled)) return scaled[0].length;
+    const { values, negligible } = singular(scaled);
     return values.filter((value, k) => value > 0 && !negligible[k]).length;
   }
 
