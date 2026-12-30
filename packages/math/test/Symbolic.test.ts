@@ -2656,8 +2656,8 @@ test("maxSteps counts long coefficients by their length (issue #230)", () => {
   for (const text of ["x^100/(1024*x+0.5)", "(8*x^50+0.5*x)/(1e6*x+0.001)", "x^100*(x+1)/((2+1000*x)*(x+2))"]) {
     assert.doesNotThrow(() => Symbolic.simplify(text, { maxSteps: 10_000 }), text);
   }
-  // Short coefficients cost no more than before.
-  assert.doesNotThrow(() => Symbolic.simplify("(x+1)^8*(x^7+3*x+1)/((x+1)^7*(x^8-x+5))", { maxSteps: 2_300 }));
+  // Short coefficients cost no more than before. (The result is simplified once more, issue #221.)
+  assert.doesNotThrow(() => Symbolic.simplify("(x+1)^8*(x^7+3*x+1)/((x+1)^7*(x^8-x+5))", { maxSteps: 3_000 }));
 });
 
 test("maxSteps stops inside one very long gcd (issue #234)", () => {
@@ -2874,4 +2874,44 @@ test("simplify does not combine constants to Infinity or 0 (issue #211)", () => 
   }
   assert.equal(Symbolic.toString(Symbolic.expand("1e200*(1e200*x + y)")), "1e+200*(1e+200*x) + 1e+200*y");
   assert.equal(Symbolic.evaluate(Symbolic.simplify("1e200*(1e200*x)"), { x: 1e-300 }), 1e200 * (1e200 * 1e-300));
+});
+
+test("simplify folds and sorts the cancelled form too, so a second call changes nothing (issue #221)", () => {
+  for (const [text, want, exact] of [
+    ["(x*z)/(x/y)", "y*z", "y*z"], // was z*y
+    ["(y*2)/(2/x)", "x*y", "x*y"], // was y*x
+    ["z/(5*(2/x))", "x*z/10", "x*z/10"], // was z*x/10
+    ["(z*y)/(z/1.5)", "1.5*y", "1.5*y"], // was 3*y/2
+    ["5/(7/(x/3))", "0.23809523809523808*x", "5*x/21"], // the fraction becomes a float unless `exact`
+    ["1e-300 - x/x", "-1", "-1"], // was 1e-300 - 1
+  ]) {
+    assert.equal(Symbolic.toString(Symbolic.simplify(text)), want, text);
+    assert.equal(exactText(text), exact, `${text}, exact`);
+  }
+  assert.equal(exactText("x/(x/1.5)"), "1.5"); // was 1/0.6666666666666666
+});
+
+test("simplify gives a text that a second call does not change, on random expressions (issue #221)", () => {
+  let state = 2212;
+  const pick = (n: number) => {
+    state = (state * 48271) % 2147483647;
+    return state % n;
+  };
+  const source = (depth: number): string => {
+    if (depth === 0) return pick(2) ? ["x", "y", "z"][pick(3)] : ["1", "2", "3", "5", "7", "1.5", "0.25"][pick(7)];
+    return `(${source(depth - 1)}${["+", "-", "*", "/", "*", "/"][pick(6)]}${source(depth - 1)})`;
+  };
+  const at = { x: 1.37, y: -2.21, z: 0.83 };
+  for (let t = 0; t < 1500; t++) {
+    const text = source(2 + pick(2));
+    for (const exact of [false, true]) {
+      const once = Symbolic.simplify(text, { exact });
+      const twice = Symbolic.simplify(once, { exact });
+      assert.equal(Symbolic.toString(twice), Symbolic.toString(once), `${text}, exact: ${exact}`);
+      const [got, value] = [Symbolic.evaluate(once, at), Symbolic.evaluate(text, at)];
+      if (Number.isFinite(value) && Math.abs(value) > 1e-6 && Math.abs(value) < 1e6) {
+        assert.ok(Math.abs(got / value - 1) < 1e-6, `${text}: ${got} instead of ${value}`);
+      }
+    }
+  }
 });
