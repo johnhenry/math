@@ -867,8 +867,8 @@ export class MatrixMath {
   }
 
   /**
-   * The Moore-Penrose pseudo-inverse `A⁺` (via SVD). Singular values that are zero to working precision, by the test of
-   * {@link MatrixMath.rank}, are left out.
+   * The Moore-Penrose pseudo-inverse `A⁺` (via SVD). Singular values that are zero to working precision are left
+   * out. (By a test on one side of the matrix, where {@link MatrixMath.rank} looks at both.)
    */
   static pseudoInverse(A: MatrixInput): Mat {
     const a = raw(A);
@@ -903,8 +903,8 @@ export class MatrixMath {
 
   /**
    * The 2-norm condition number `σ_max / σ_min`, over the first `min(m, n)` singular values. `Infinity` when `A` does not
-   * have full rank to working precision (see {@link MatrixMath.rank}), so for most matrices the largest finite answer is
-   * about `1e15`.
+   * have full rank to working precision, so for most matrices the largest finite answer is about `1e15`. (By a test on one
+   * side of the matrix, where {@link MatrixMath.rank} looks at both.)
    */
   static conditionNumber(A: MatrixInput): number {
     const a = raw(A);

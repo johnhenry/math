@@ -930,7 +930,8 @@ test("#210 rank, its option, pseudoInverse and conditionNumber where they disagr
   assert.equal(MatrixMath.conditionNumber(units), Number.POSITIVE_INFINITY);
   const condition = MatrixMath.conditionNumber(flip(units));
   assert.ok(Math.abs(condition / 2e20 - 1) < 1e-9, String(condition));
-  assert.ok(Math.max(...rawM(MatrixMath.pseudoInverse(flip(units))).flat().map(Math.abs)) > 1e19); // that of rank 2
+  const inverse = rawM(MatrixMath.pseudoInverse(flip(units))).flat();
+  assert.ok(Math.max(...inverse.map(Math.abs)) > 1e19); // that of rank 2
 });
 
 test("#210 rank of a large matrix of full rank does not need the SVD", () => {
