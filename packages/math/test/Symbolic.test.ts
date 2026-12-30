@@ -2921,3 +2921,20 @@ test("simplify gives a text that a second call does not change, on random expres
     }
   }
 });
+
+test("simplify stops after 30 rounds, which deeply nested input can exceed (issue #221)", () => {
+  // Each level gets shorter only after the level inside it did, so it costs a round of its own.
+  const nested = (levels: number) => {
+    let text = "(sin((x*z)/(x/y))-sin(y*z))";
+    for (let i = 0; i < levels; i++) text = `(sin((z*x)/(x^(${text}+1)/y))-sin(y*z))`;
+    return text;
+  };
+  const isFinal = (levels: number) => {
+    const once = Symbolic.simplify(nested(levels));
+    return Symbolic.toString(Symbolic.simplify(once)) === Symbolic.toString(once);
+  };
+  assert.equal(isFinal(29), true);
+  assert.equal(isFinal(30), false); // if this fails because the limit was raised, update the comment of `simplify`
+  // `maxSteps` covers all rounds together.
+  assert.throws(() => Symbolic.simplify(nested(30), { maxSteps: 5_000 }), StepLimitError);
+});

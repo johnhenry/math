@@ -649,8 +649,8 @@ export class Symbolic {
    * The expanded/cancelled form is used only when it is strictly smaller than the
    * collected form, so a product such as `(x+1)*2` keeps its shape. It is then folded and
    * collected again, and all steps repeat until nothing changes, so simplifying a result once
-   * more gives the same text. (The number of repeats is bounded; no input is known that needs
-   * more.) Non-polynomial
+   * more normally gives the same text. (There are at most 30 rounds; deeply nested input can
+   * need more.) Non-polynomial
    * subexpressions (`sin(x)`, `x^y`) are treated as opaque symbols. Like any CAS
    * cancellation, `(x^2-1)/(x-1)` is `x+1` as an expression, ignoring that the
    * original is undefined at `x = 1`.
@@ -677,7 +677,8 @@ export class Symbolic {
     return withStepLimit(options, () => {
       let current = simplifyCore(e, exact);
       // The cancelled form is written term by term, so it can hold constants to fold and factors out of order: run the
-      // steps before it on it again. Each round needs a strictly shorter form, so a few are enough.
+      // steps before it on it again. Each round needs a strictly shorter form. A few are usually enough,
+      // but nested input can need one for each level.
       for (let i = 0; i < MAX_SIMPLIFY_ROUNDS; i++) {
         const shorter = normalizeRational(current, exact);
         if (shorter === current) break;
