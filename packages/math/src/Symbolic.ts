@@ -647,7 +647,10 @@ export class Symbolic {
    * step, expanding the expression as a rational function and cancelling common
    * factors -- `(x+1)^2 - x^2 - 2*x` gives `1` and `(x^2-1)/(x-1)` gives `x+1`.
    * The expanded/cancelled form is used only when it is strictly smaller than the
-   * collected form, so a product such as `(x+1)*2` keeps its shape. Non-polynomial
+   * collected form, so a product such as `(x+1)*2` keeps its shape. It is then folded and
+   * collected again, and all steps repeat until nothing changes, so simplifying a result once
+   * more normally gives the same text. (There are at most 30 rounds; deeply nested input can
+   * need more.) Non-polynomial
    * subexpressions (`sin(x)`, `x^y`) are treated as opaque symbols. Like any CAS
    * cancellation, `(x^2-1)/(x-1)` is `x+1` as an expression, ignoring that the
    * original is undefined at `x = 1`.
@@ -671,7 +674,18 @@ export class Symbolic {
   static simplify(expr: Expr | string, options?: SimplifyOptions & StepLimitOptions): Expr {
     const exact = options?.exact === true;
     const e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
-    return withStepLimit(options, () => normalizeRational(simplifyCore(e, exact), exact));
+    return withStepLimit(options, () => {
+      let current = simplifyCore(e, exact);
+      // The cancelled form is written term by term, so it can hold constants to fold and factors out of order: run the
+      // steps before it on it again. Each round needs a strictly shorter form. A few are usually enough,
+      // but nested input can need one for each level.
+      for (let i = 0; i < MAX_SIMPLIFY_ROUNDS; i++) {
+        const shorter = normalizeRational(current, exact);
+        if (shorter === current) break;
+        current = simplifyCore(shorter, exact);
+      }
+      return current;
+    });
   }
 
   /**
@@ -1795,6 +1809,9 @@ function orUnfolded<T>(build: () => T, fallback: T): T {
 }
 
 // -- simplification ---------------------------------------------------------
+/** How often {@link Symbolic.simplify} cancels and collects again at most. */
+const MAX_SIMPLIFY_ROUNDS = 30;
+
 /** Constant folding and like-term collection to a fixed point -- no expansion or cancellation. */
 function simplifyCore(expr: Expr | string, exact = false): Expr {
   let e = typeof expr === "string" ? Symbolic.parse(expr) : expr;
