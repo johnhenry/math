@@ -118,9 +118,13 @@ const powerOfTwoNear = (size: number): number =>
 
 const MAX_SVD_SWEEPS = 60;
 
+/** The largest absolute value in `a`, or `NaN`. */
+const largestEntry = (a: number[][]): number =>
+  a.reduce((max, row) => row.reduce((size, x) => Math.max(size, Math.abs(x)), max), 0);
+
 /** The columns of `a` over a power of two near its largest entry (not its norm, which can be too large for a double). */
 function scaledColumns(a: number[][]): { scale: number; columns: number[][] } {
-  const scale = powerOfTwoNear(a.reduce((max, row) => row.reduce((size, x) => Math.max(size, Math.abs(x)), max), 0));
+  const scale = powerOfTwoNear(largestEntry(a));
   return { scale, columns: transposeRaw(a).map((column) => column.map((x) => x / scale)) };
 }
 
@@ -387,9 +391,45 @@ export function solveZeroingFree(a: number[][], rhs: number[]): Vector<number> {
   return vec(x);
 }
 
-/** The number of nonzero rows of the RREF, by its fixed thresholds: what `Symbolic.solveSystem` calls singular. Internal. */
+/** Reduce `a` in place to its reduced row echelon form. An entry below `1e-12` is never a pivot, whatever the scale. */
+function reduceRows(a: number[][]): number[][] {
+  const rows = a.length;
+  const cols = a[0].length;
+  let lead = 0;
+  for (let r = 0; r < rows && lead < cols; r++, lead++) {
+    let i = r;
+    while (lead < cols && Math.abs(a[i][lead]) < EPS) {
+      i++;
+      if (i === rows) {
+        i = r;
+        lead++;
+        if (lead === cols) return a;
+      }
+    }
+    [a[i], a[r]] = [a[r], a[i]];
+    const pivot = a[r][lead];
+    for (let j = 0; j < cols; j++) a[r][j] /= pivot;
+    for (let k = 0; k < rows; k++) {
+      if (k === r) continue;
+      const factor = a[k][lead];
+      for (let j = 0; j < cols; j++) a[k][j] -= factor * a[r][j];
+    }
+  }
+  return a;
+}
+
+/** `a` over a power of two near its largest entry, which is then from 1 to 2. The division is exact. */
+function overLargestEntry(a: number[][]): number[][] {
+  const scale = powerOfTwoNear(largestEntry(a));
+  return a.map((row) => row.map((x) => x / scale));
+}
+
+/**
+ * The number of nonzero rows of the RREF by fixed thresholds, unlike {@link MatrixMath.rref}: what
+ * `Symbolic.solveSystem` calls singular. Internal.
+ */
 export function rrefRank(a: number[][]): number {
-  return raw(MatrixMath.rref(a)).filter((row) => row.some((v) => Math.abs(v) > 1e-9)).length;
+  return reduceRows(raw(a)).filter((row) => row.some((v) => Math.abs(v) > 1e-9)).length;
 }
 
 function requireSquare(a: number[][], what: string): void {
@@ -505,38 +545,22 @@ export class MatrixMath {
     return wrap(solveColumns(a, identity(a.length)));
   }
 
-  /** Reduced row echelon form (Gauss-Jordan elimination). */
+  /**
+   * Reduced row echelon form (Gauss-Jordan elimination).
+   *
+   * An entry counts as zero, and is not used as a pivot, when it is below about `1e-12` times the largest entry of `A`.
+   * So the result does not depend on the scale of the matrix, but a row or column that is that much smaller than the others
+   * is lost. Where only such entries are left, they stay in the result, divided by a power of two near the largest entry.
+   */
   static rref(A: MatrixInput): Mat {
-    const a = raw(A);
-    const rows = a.length;
-    const cols = a[0].length;
-    let lead = 0;
-    for (let r = 0; r < rows && lead < cols; r++, lead++) {
-      let i = r;
-      while (lead < cols && Math.abs(a[i][lead]) < EPS) {
-        i++;
-        if (i === rows) {
-          i = r;
-          lead++;
-          if (lead === cols) return wrap(a);
-        }
-      }
-      [a[i], a[r]] = [a[r], a[i]];
-      const pivot = a[r][lead];
-      for (let j = 0; j < cols; j++) a[r][j] /= pivot;
-      for (let k = 0; k < rows; k++) {
-        if (k === r) continue;
-        const factor = a[k][lead];
-        for (let j = 0; j < cols; j++) a[k][j] -= factor * a[r][j];
-      }
-    }
-    return wrap(a);
+    return wrap(reduceRows(overLargestEntry(raw(A))));
   }
 
   /**
    * Rank of a matrix: the number of singular values larger than their possible rounding error. The test does not depend
-   * on the scale of the matrix. It is 0 when an entry is not finite. ({@link MatrixMath.rref} and {@link MatrixMath.nullSpace} still use a fixed threshold,
-   * `1e-12`, and can disagree with it for a matrix of very small numbers or one that is nearly singular.)
+   * on the scale of the matrix. It is 0 when an entry is not finite. ({@link MatrixMath.rref} and {@link MatrixMath.nullSpace} use
+   * thresholds of their own, `1e-12` and `1e-9` times the largest entry, and can disagree with it for a matrix that is
+   * nearly singular or has rows of very different size.)
    */
   static rank(A: MatrixInput): number {
     const a = raw(A);
@@ -546,7 +570,13 @@ export class MatrixMath {
     return values.filter((value, k) => value > 0 && !negligible[k]).length;
   }
 
-  /** A basis for the null space (kernel) of `A`, as a matrix whose rows are basis vectors. */
+  /**
+   * A basis for the null space (kernel) of `A`, as a matrix whose rows are basis vectors: one for each column without a
+   * pivot in the {@link MatrixMath.rref}, with a 1 in that column. When only the zero vector is left, it is one row of zeros.
+   *
+   * It does not depend on the scale of the matrix. The thresholds are coarser than that of {@link MatrixMath.rank}, so a
+   * nearly singular matrix such as `[[1, 1], [1, 1 + 1e-13]]` has rank 2 and still gets a vector here.
+   */
   static nullSpace(A: MatrixInput): Mat {
     const R = raw(MatrixMath.rref(A));
     const rows = R.length;

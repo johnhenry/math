@@ -299,6 +299,12 @@ test("solveSystem throws SingularSystemError for a dependent/singular system", (
   assert.throws(() => Symbolic.solveSystem(["x + y - 1", "2*x + 2*y - 2"], ["x", "y"]), SingularSystemError);
 });
 
+test("solveSystem still judges a singular system by fixed thresholds, unlike rref (issue #236)", () => {
+  assert.throws(() => Symbolic.solveSystem(["1e-20*x - 1", "2e-20*y - 1"], ["x", "y"]), SingularSystemError);
+  assert.throws(() => Symbolic.solveSystem(["1e-13*x + y - 1", "y - 1"], ["x", "y"]), SingularSystemError);
+  assert.deepEqual(Symbolic.solveSystem(["1e-8*x - 1", "1e8*y - 1"], ["x", "y"]), { x: 1e8, y: 1e-8 });
+});
+
 test("solveSystem rejects a non-square system", () => {
   assert.throws(() => Symbolic.solveSystem(["x + y - 1"], ["x", "y", "z"]));
 });
