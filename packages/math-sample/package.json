@@ -65,7 +65,7 @@
     }
   },
   "devDependencies": {
-    "@johnhenry/math": "^0.6.0",
+    "@johnhenry/math": "^0.7.0",
     "@types/node": "^22.10.0",
     "typescript": "^5.9.0"
   },

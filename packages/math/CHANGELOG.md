@@ -1,5 +1,30 @@
 # @johnhenry/math
 
+## 0.7.0
+
+### Minor Changes
+
+- c3dc642: `MatrixMath.rank` has an option for rows and columns in very different units, and gives a matrix and its transpose the same rank.
+
+  - **`rank(A, { scale: true })`** brings all rows and columns to a similar size first, by powers of two, which is exact: `rank([[1, 1], [0, 1e-20]], { scale: true })` is 2, and 1 without it. Do not use it for a matrix that was itself computed, by `lu`, `qr` or another elimination: a row that holds only rounding errors then counts, so the rank comes out too high.
+  - **The default now looks at the rows as well as at the columns**, and takes the smaller rank. This corrects matrices such as the transposed `U` of `MatrixMath.lu`, whose rank was too high almost every time when the original matrix had a lower rank. It also happens less often now that the rank of a projection `I - QQᵀ` is too high. **Some results change:** `[[1, 0], [1, 1e-20]]` has rank 1 and had 2, like its transpose always did. `pseudoInverse` and `conditionNumber` still look at one side only, so they can disagree with `rank` for such a matrix. Rows or columns that are smaller than the others by a factor of about `1e15` or more now count as rounding errors more often; use `scale` if that is only their unit. A square matrix of lower rank takes about twice as long.
+
+- 8c10fa4: `MatrixMath.rref` and `MatrixMath.nullSpace` measure "zero" against the largest entry of the matrix instead of using fixed thresholds, so they no longer depend on its scale. **Some results change:**
+
+  - For a matrix of very small numbers every entry used to count as 0: `nullSpace([[1e-20, 0], [0, 2e-20]])` was `[[1, 0], [0, 1]]` and is now `[[0, 0]]`, the answer for a regular matrix.
+  - For a matrix of large numbers rounding errors could count as entries, so vectors of the null space were missing. This also happened with ordinary integers, in about 1% of random products of small integers: `nullSpace([[28, 31, -28, 16], [33, 19, -3, 10], [20, 8, 4, 4], [-2, 14, -10, 30]])` was a row of zeros and is now one vector.
+  - In a matrix with entries above 1, one that is smaller than `1e-12` times the largest now counts as 0. If your rows or columns have very different units, bring them to a similar size first.
+
+  `Symbolic.solveSystem` decides as before which systems are singular.
+
+- bfd6c80: `Symbolic.simplify` repeats its steps until nothing changes, so the result of one call is normally final. (There are at most 30 rounds; deeply nested input can need more.) Until now a second call changed the text of about 2% to 4% of random expressions. The first call now gives those results: some texts become shorter, many only have their factors in another order, and a few become longer because a fraction becomes a decimal. All other results are unchanged, and the values are the same up to rounding. **If you compare the texts of results, for example in tests, some need an update:**
+
+  - `(x*z)/(x/y)` is `y*z` (was `z*y`), and `z/(5*(2/x))` is `x*z/10` (was `z*x/10`).
+  - `(z*y)/(z/1.5)` is `1.5*y` (was `3*y/2`), and `1e-300 - x/x` is `-1` (was `1e-300 - 1`).
+  - `5/(7/(x/3))` is `0.23809523809523808*x` (was `5*x/21`), because `simplify` folds constants to floats. With `{ exact: true }` it stays `5*x/21`.
+
+  With `{ maxSteps }`, an expression that is simplified in more than one round needs more steps than before, so a limit that was only just enough can be too low. Input that is made for it can take up to about 30 times as long as before, so use `maxSteps` when the expressions come from people you do not trust.
+
 ## 0.6.0
 
 ### Minor Changes
