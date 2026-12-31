@@ -914,6 +914,15 @@ test("#210 rank is the same for the transpose, also for a computed matrix", () =
     }
     if (MatrixMath.rank(U, { scale: true }) > k) tooHighWithScale++;
   }
+  // Projections I - QQᵀ: rounding errors in rows and columns alike. A few of them still come out too high.
+  let tooHigh = 0;
+  for (let t = 0; t < 1000; t++) {
+    const Q = rawM(MatrixMath.qr(make(6, 4)).Q);
+    const P = product(Q, flip(Q)).map((row, i) => row.map((x, j) => (i === j ? 1 : 0) - x));
+    assert.equal(MatrixMath.rank(P), MatrixMath.rank(flip(P)));
+    if (MatrixMath.rank(P) !== 2) tooHigh++;
+  }
+  assert.ok(tooHigh < 50, String(tooHigh)); // about 100 when only the columns, or only the rows, are looked at
   assert.ok(tooHighWithScale > 500, String(tooHighWithScale)); // as documented
 });
 
@@ -962,7 +971,7 @@ test("#210 the quick check of rank agrees with the SVD", () => {
     const tall = A.length >= A[0].length ? A : flip(A);
     if (scale) return countSingular(equilibrated(tall), false);
     if (tall.length > tall[0].length) return countSingular(tall, true);
-    return Math.min(countSingular(tall, false), countSingular(flip(tall), false));
+    return Math.min(countSingular(tall, true), countSingular(flip(tall), true));
   };
   let seed = 7;
   const random = () => {

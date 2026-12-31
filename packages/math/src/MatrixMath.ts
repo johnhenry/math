@@ -673,11 +673,17 @@ export class MatrixMath {
     const tall = a.length >= a[0].length ? a : transposeRaw(a);
     const n = tall[0].length;
     if (!tall.every((row) => row.every(Number.isFinite))) return 0;
-    const byColumns = (M: number[][]) => (clearlyFullRank(M) ? n : countSingular(M, false));
-    if (options?.scale) return byColumns(equilibrated(tall));
+    if (options?.scale) {
+      const scaled = equilibrated(tall);
+      return clearlyFullRank(scaled) ? n : countSingular(scaled, false);
+    }
     if (clearlyFullRank(tall, true)) return n;
-    // A square matrix is judged in both directions, so that it has the same rank as its transpose.
-    return tall.length === n ? Math.min(byColumns(tall), byColumns(transposeRaw(tall))) : countSingular(tall, true);
+    if (tall.length > n) return countSingular(tall, true);
+    // A square matrix is judged in both directions, so that rounding cannot give it another rank than its transpose. (The
+    // rows of one are the columns of the other, so two quick checks by columns are enough for full rank.)
+    const other = transposeRaw(tall);
+    if (clearlyFullRank(tall) && clearlyFullRank(other)) return n;
+    return Math.min(countSingular(tall, true), countSingular(other, true));
   }
 
   /**
