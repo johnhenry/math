@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MatrixMath, SingularMatrixError } from "../src/MatrixMath.ts";
+import { countSingular, equilibrated, MatrixMath, SingularMatrixError } from "../src/MatrixMath.ts";
 import { Vector } from "../src/Vector.ts";
 
 const mat = (rows: number[][]) => Vector.fromArray(rows.map((r) => Vector.fromArray(r)));
@@ -851,6 +851,98 @@ test("#191 an entry that is not finite makes the results NaN", () => {
   }
 });
 
+test("#210 rank with { scale: true } does not depend on the scale of single rows and columns", () => {
+  let seed = 11;
+  const random = () => {
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647;
+  };
+  const integer = (range: number) => Math.floor(random() * (2 * range + 1)) - range;
+  for (const [range, spread] of [
+    [9, 30],
+    [9, 300],
+    [3, 300],
+    [1, 30], // many zeros
+  ]) {
+    for (let t = 0; t < 1000; t++) {
+      const m = 1 + (t % 6);
+      const n = 1 + (Math.floor(t / 6) % 6);
+      const A = Array.from({ length: m }, () => Array.from({ length: n }, () => integer(range)));
+      if (m > 2 && t % 3 === 0) A[m - 1] = A[0].map((x, j) => 2 * x - A[1][j]); // lower the rank
+      const rows = A.map(() => 2 ** integer(spread));
+      const columns = A[0].map(() => 2 ** integer(spread));
+      const scaled = A.map((row, i) => row.map((x, j) => x * rows[i] * columns[j]));
+      assert.equal(MatrixMath.rank(scaled, { scale: true }), exactRank(A), JSON.stringify(scaled));
+    }
+  }
+  // a long chain, where the scale of one row says little about that of a row far away
+  const chain = identityOf(40).map((row, i) =>
+    row.map((x, j) => (x || j === i + 1 ? 2 ** (((i * 37 + j * 53) % 599) - 299) : 0)),
+  );
+  assert.equal(MatrixMath.rank(chain, { scale: true }), 40);
+  // over the whole range of a double: no factor in between may overflow or become 0
+  const wide = [
+    [1e300, 1e-300],
+    [1e300, 2e-300],
+  ];
+  const extreme = [
+    [Number.MAX_VALUE, 0, 0],
+    [0, Number.MIN_VALUE, 0],
+    [0, 0, 0],
+  ];
+  for (const A of [wide, extreme]) assert.equal(MatrixMath.rank(A, { scale: true }), 2);
+  assert.equal(MatrixMath.rank([[1, Number.NaN]], { scale: true }), 0);
+});
+
+test("#210 rank is the same for the transpose, also for a computed matrix", () => {
+  let seed = 21;
+  const random = () => {
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647 - 0.5;
+  };
+  const make = (m: number, n: number) => Array.from({ length: m }, () => Array.from({ length: n }, random));
+  const product = (a: number[][], b: number[][]) =>
+    a.map((row) => b[0].map((_, j) => row.reduce((sum, x, k) => sum + x * b[k][j], 0)));
+  let tooHighWithScale = 0;
+  for (let t = 0; t < 600; t++) {
+    const n = 3 + (t % 4);
+    const k = 1 + (t % (n - 1));
+    const U = rawM(MatrixMath.lu(product(make(n, k), make(k, n))).U); // rows after row k hold rounding errors or 0
+    const extra = U.map((row) => [...row, row[0] + row[n - 1]]); // the same for a matrix that is not square
+    for (const [name, M] of Object.entries({ U, extra, Ut: flip(U), extraT: flip(extra) })) {
+      assert.equal(MatrixMath.rank(M), k, `${name}: ${JSON.stringify(M)}`);
+    }
+    if (MatrixMath.rank(U, { scale: true }) > k) tooHighWithScale++;
+  }
+  // Projections I - QQᵀ: rounding errors in rows and columns alike. A few of them still come out too high.
+  let tooHigh = 0;
+  for (let t = 0; t < 1000; t++) {
+    const Q = rawM(MatrixMath.qr(make(6, 4)).Q);
+    const P = product(Q, flip(Q)).map((row, i) => row.map((x, j) => (i === j ? 1 : 0) - x));
+    assert.equal(MatrixMath.rank(P), MatrixMath.rank(flip(P)));
+    if (MatrixMath.rank(P) !== 2) tooHigh++;
+  }
+  assert.ok(tooHigh < 50, String(tooHigh)); // about 100 when only the columns, or only the rows, are looked at
+  assert.ok(tooHighWithScale > 500, String(tooHighWithScale)); // as documented
+});
+
+test("#210 rank, its option, pseudoInverse and conditionNumber where they disagree, as documented", () => {
+  const units = [
+    [1, 1],
+    [0, 1e-20],
+  ];
+  for (const A of [units, flip(units)]) {
+    assert.equal(MatrixMath.rank(A), 1);
+    assert.equal(MatrixMath.rank(A, { scale: false }), 1);
+    assert.equal(MatrixMath.rank(A, { scale: true }), 2);
+  }
+  assert.equal(MatrixMath.conditionNumber(units), Number.POSITIVE_INFINITY);
+  const condition = MatrixMath.conditionNumber(flip(units));
+  assert.ok(Math.abs(condition / 2e20 - 1) < 1e-9, String(condition));
+  const inverse = rawM(MatrixMath.pseudoInverse(flip(units))).flat();
+  assert.ok(Math.max(...inverse.map(Math.abs)) > 1e19); // that of rank 2
+});
+
 test("#210 rank of a large matrix of full rank does not need the SVD", () => {
   // Compared with `conditionNumber`, which is the SVD.
   let seed = 1;
@@ -874,7 +966,13 @@ test("#210 rank of a large matrix of full rank does not need the SVD", () => {
 });
 
 test("#210 the quick check of rank agrees with the SVD", () => {
-  // `conditionNumber` is `Infinity` exactly where the SVD does not find full rank.
+  // `countSingular` always computes the SVD.
+  const bySvd = (A: number[][], scale: boolean) => {
+    const tall = A.length >= A[0].length ? A : flip(A);
+    if (scale) return countSingular(equilibrated(tall), false);
+    if (tall.length > tall[0].length) return countSingular(tall, true);
+    return Math.min(countSingular(tall, true), countSingular(flip(tall), true));
+  };
   let seed = 7;
   const random = () => {
     seed = (seed * 48271) % 2147483647;
@@ -890,9 +988,11 @@ test("#210 the quick check of rank agrees with the SVD", () => {
     if (m >= n) for (const row of A) row[n - 1] = (n > 2 ? row[1] : 0) - 3 * row[0] + noise * random();
     else A[m - 1] = A[0].map((x, j) => (m > 2 ? A[1][j] : 0) - 3 * x + noise * random());
     const scaled = t % 2 ? A : A.map((row) => row.map((x, j) => x * 10 ** ((j * 7) % 20)));
-    const full = MatrixMath.conditionNumber(scaled) !== Number.POSITIVE_INFINITY;
-    assert.equal(MatrixMath.rank(scaled) === Math.min(m, n), full, JSON.stringify(scaled));
-    counts[full ? "full" : "deficient"]++;
+    for (const scale of [false, true]) {
+      const want = bySvd(scaled, scale);
+      assert.equal(MatrixMath.rank(scaled, { scale }), want, `${JSON.stringify(scaled)}, scale: ${scale}`);
+      counts[want === Math.min(m, n) ? "full" : "deficient"]++;
+    }
   }
   assert.ok(counts.full > 500 && counts.deficient > 500, JSON.stringify(counts));
   for (let n = 8; n <= 14; n++) {

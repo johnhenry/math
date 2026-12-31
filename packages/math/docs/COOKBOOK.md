@@ -99,7 +99,24 @@ MatrixMath.leastSquares(A, [1, 2, 3]); // by QR; a column that depends on the on
 MatrixMath.svd(A); // { U, S, V }, S descending
 MatrixMath.svd(A, { thin: true }); // only the first min(rows, columns) columns of U and V; much faster for a long matrix
 MatrixMath.rank(A); // => 3
-MatrixMath.conditionNumber(A); // largest over smallest singular value; Infinity when the rank is not full
+MatrixMath.conditionNumber(A); // largest over smallest singular value; Infinity when the matrix is singular to working precision
+
+// Rows or columns in very different units: a tiny one looks like a rounding error, unless you ask for scaling.
+const units = [
+  [1, 1],
+  [0, 1e-20],
+];
+MatrixMath.rank(units); // => 1
+MatrixMath.rank(units, { scale: true }); // => 2
+
+// Not for a matrix that was computed: here the last row of U holds only rounding errors, and would count.
+const U = MatrixMath.lu([
+  [0.1, 0.2, 0.3],
+  [0.4, 0.5, 0.6],
+  [0.7, 0.8, 0.9],
+]).U;
+MatrixMath.rank(U); // => 2
+MatrixMath.rank(U, { scale: true }); // => 3
 ```
 
 See [`test/MatrixMath.test.ts`](../test/MatrixMath.test.ts).
